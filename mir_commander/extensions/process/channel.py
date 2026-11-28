@@ -82,9 +82,13 @@ _dispatcher: _Dispatcher | None = None
 
 
 def in_gui_thread(function: Callable[..., None], *args: Any):
-    """Runs function(*args) on the GUI thread; may be called from any thread."""
+    """Runs function(*args) on the GUI thread; may be called from any thread. At the exit of the application,
+    when the dispatcher is gone, the call is dropped."""
     assert _dispatcher is not None, "the dispatcher is created by the first channel, on the GUI thread"
-    _dispatcher.call.emit(partial(function, *args))
+    try:
+        _dispatcher.call.emit(partial(function, *args))
+    except RuntimeError:  # the Qt object of the dispatcher was deleted at exit
+        pass
 
 
 def weak_method(obj: object, name: str) -> Callable[..., None]:

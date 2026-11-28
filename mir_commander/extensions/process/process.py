@@ -23,6 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import shiboken6
 from PySide6.QtCore import QLocale, QObject, QTimer, Signal
 
 from mir_commander.extensions.process.channel import Channel, in_gui_thread, weak_method
@@ -46,7 +47,14 @@ class _SegmentEvents(QObject):
 
 
 SEGMENT_EVENTS = _SegmentEvents()
-ARENAS.closed_callbacks.append(SEGMENT_EVENTS.closed.emit)
+
+
+def _segment_closed(segment_id: int):
+    if shiboken6.isValid(SEGMENT_EVENTS):  # at the exit of the interpreter nodes may outlive it
+        SEGMENT_EVENTS.closed.emit(segment_id)
+
+
+ARENAS.closed_callbacks.append(_segment_closed)
 
 
 class ExtensionProcess(QObject):

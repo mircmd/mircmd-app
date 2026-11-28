@@ -76,7 +76,8 @@ def test_a_trajectory_shares_arenas(qapp, extensions):
 
 
 def test_xyz_export_round_trip(qapp, extensions, tmp_path):
-    original = coordinates(imported(extensions, FILES / "c60.xyz"))
+    root = imported(extensions, FILES / "c60.xyz")  # the root owns its children: kept while they are used
+    original = coordinates(root)
     target = tmp_path / "c60.xyz"
     job = FileExporter(extensions).export_file(original, "chemistry-files-exporter", "xyz", target, {"title": "C60"})
     errors: list[str] = []
@@ -84,7 +85,8 @@ def test_xyz_export_round_trip(qapp, extensions, tmp_path):
     job.start()
     assert pump(lambda: bool(errors), 60) and errors == [""]
     assert target.read_text().splitlines()[1] == "C60"
-    assert bytes(coordinates(imported(extensions, target)).get_data()) == bytes(original.get_data())
+    again = imported(extensions, target)
+    assert bytes(coordinates(again).get_data()) == bytes(original.get_data())
 
 
 @pytest.mark.parametrize("program", ["cartesian-editor", "molecular-visualizer"])
@@ -92,7 +94,8 @@ def test_a_program_draws_a_frame(qapp, extensions, program):
     if not PROGRAMS[program].is_dir():
         pytest.skip(f"build the package: make package in {program}")
     extension = next(p for p in extensions.get_programs() if p.path.name == program)
-    window = ProcessProgram(item=coordinates(imported(extensions, FILES / "water.xyz")), package=extension.package)
+    root = imported(extensions, FILES / "water.xyz")
+    window = ProcessProgram(item=coordinates(root), package=extension.package)
     view = window.view
     view.resize(200, 150)
     view.show()

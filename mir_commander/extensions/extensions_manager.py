@@ -11,17 +11,9 @@ import yaml
 from jsonschema.exceptions import SchemaError
 from pydantic import ValidationError
 
-from mir_commander.builtin_extensions.molecular_visualizer.control_panel import MolecularVisualizerControlPanel
-from mir_commander.builtin_extensions.molecular_visualizer.program import MolecularVisualizerProgram
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.export_format import FileExportFormat
-from mir_commander.extensions.manifest import (
-    CAPABILITIES,
-    ExtensionManifest,
-    ExtensionProtocol,
-    ExtensionType,
-    Metadata,
-)
+from mir_commander.extensions.manifest import CAPABILITIES, ExtensionManifest, ExtensionType
 from mir_commander.extensions.process.package import check_package, resolve_executable
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 
@@ -60,7 +52,7 @@ class ProgramExtension(Extension):
     supported_node_types: list[str] = field(default_factory=list)
     program_cls: Callable[..., BaseProgram] = BaseProgram
     control_panel_cls: Callable[[], BaseControlPanel] | None = None
-    # A program of an extension package (process.program.ProgramPackage); None for a program built into the host.
+    # The package of the program (process.program.ProgramPackage).
     package: Any = None
 
 
@@ -75,33 +67,9 @@ class ExtensionsRegistry:
         return {**self.icons, **self.file_importers, **self.file_exporters, **self.programs}
 
 
-def _builtin_programs() -> dict[str, ProgramExtension]:
-    return {
-        "mircmd:chemistry:molecular_visualizer": ProgramExtension(
-            path=Path(),
-            manifest=ExtensionManifest(
-                type=ExtensionType.PROGRAM,
-                protocol=ExtensionProtocol.V1,
-                metadata=Metadata(
-                    id="mircmd:chemistry:molecular_visualizer",
-                    name="Molecular Visualizer",
-                    version="1.0.0",
-                    publisher="mircmd",
-                    description="Advanced 3D visualization tool for molecular structures with interactive controls "
-                    "and multiple rendering modes.",
-                ),
-            ),
-            enabled=True,
-            supported_node_types=MolecularVisualizerProgram.get_supported_node_types(),
-            program_cls=MolecularVisualizerProgram,
-            control_panel_cls=MolecularVisualizerControlPanel,
-        )
-    }
-
-
 class ExtensionsManager:
     def __init__(self):
-        self._extensions_registry = ExtensionsRegistry(programs=_builtin_programs())
+        self._extensions_registry = ExtensionsRegistry()
         self._extensions_dir: Path | None = None
         # Called after a reload with the ids of the extensions that changed and of those that are gone.
         self.reload_callbacks: list[Callable[[set[str], set[str]], None]] = []
@@ -122,7 +90,7 @@ class ExtensionsManager:
         if self._extensions_dir is None:
             return
         before = self._extensions_registry.all()
-        self._extensions_registry = ExtensionsRegistry(programs=_builtin_programs())
+        self._extensions_registry = ExtensionsRegistry()
         try:
             self.load_extensions(self._extensions_dir)
         except ExtensionsManagerError as error:

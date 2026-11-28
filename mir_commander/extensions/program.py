@@ -12,6 +12,9 @@ class Program:
                 programs.append(program)
         return programs
 
+    def get_programs(self) -> list[ProgramExtension]:
+        return list(self._extensions_manager.get_programs())
+
     def get_program(self, program_id: str) -> ProgramExtension:
         for program in self._extensions_manager.get_programs():
             if program.manifest.metadata.id == program_id:

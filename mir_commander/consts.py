@@ -13,5 +13,4 @@ class DIR:
     MIRCMD_BIN = HOME_MIRCMD / "bin"
     MIRCMD_EXTENSIONS = HOME_MIRCMD / "extensions"
     MIRCMD_LOGS = HOME_MIRCMD / "logs"
-    INTERNAL_EXTENSIONS = APP / "builtin_extensions"
     RESOURCES = APP / "resources"

@@ -1,15 +1,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from mir_commander.builtin_extensions.utils.data_structures.atomic_coordinates import (
-    AtomicCoordinates,
-    atomic_coordinates_to_bytes,
-)
 from mir_commander.docks.project_dock.config import TreeConfig
 from mir_commander.docks.project_dock.tree_view import TreeView
 from mir_commander.export_item_dialog import ExportFileDialog
@@ -22,6 +17,7 @@ from mir_commander.extensions.process.files import ExportJob
 from mir_commander.item import Item
 from mir_commander.schema_settings_widget import SchemaSettingsWidget
 from tests.helpers import make_package
+from tests.layouts import atomic_coordinates
 
 NODE_TYPE = "mircmd:chemistry:atomic_coordinates"
 SCHEMA = {
@@ -75,8 +71,7 @@ def qapp():
 def item(qapp, monkeypatch):
     monkeypatch.setattr(qapp, "icons", SimpleNamespace(get_icon_path=lambda _: None), raising=False)
     monkeypatch.setattr(qapp, "program", SimpleNamespace(get_supported_programs=lambda _: []), raising=False)
-    oxygen = AtomicCoordinates(np.array([8]), np.array([1.25]), np.array([-2.5]), np.array([0.0]))
-    return Item("Coordinates", NODE_TYPE, atomic_coordinates_to_bytes(oxygen))
+    return Item("Coordinates", NODE_TYPE, atomic_coordinates([8], [1.25], [-2.5], [0.0]))
 
 
 def test_filters_by_each_format_and_enabled_state():

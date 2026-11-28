@@ -2,7 +2,7 @@ import logging
 from typing import Any
 
 from PySide6.QtCore import QFile, QLocale, QResource, Qt, QTranslator
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QOpenGLContext, QPalette, QSurfaceFormat
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mir_commander.app_config import AppConfig, ApplyCallbacks
@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 class Application(QApplication):
     def __init__(self, extensions_manager: ExtensionsManager, *args: Any, **kwargs: Any):
-        self.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, on=False)
         super().__init__(*args, **kwargs)
         self.setApplicationName("mir_commander")
         self.setApplicationDisplayName("Mir Commander")
@@ -49,7 +48,6 @@ class Application(QApplication):
 
         self.setStyle("Fusion")
 
-        self._setup_opengl()
         self._fix_palette()
         self._load_fonts()
         self._set_stylesheet()
@@ -59,21 +57,6 @@ class Application(QApplication):
             app_apply_callbacks=self._apply_callbacks,
         )
         self.project_window.quit_application_signal.connect(self.close_app)
-
-    def _setup_opengl(self):
-        context = QOpenGLContext()
-        fmt = QSurfaceFormat()
-        fmt.setVersion(4, 6)
-        fmt.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
-        context.setFormat(fmt)
-        context.create()
-        version = context.format().version()
-
-        sf = QSurfaceFormat()
-        sf.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
-        sf.setVersion(*version)
-        sf.setColorSpace(QSurfaceFormat.ColorSpace.sRGBColorSpace)
-        QSurfaceFormat.setDefaultFormat(sf)
 
     def _fix_palette(self):
         """

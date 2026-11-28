@@ -6,12 +6,7 @@ requires-python = ">=3.14.5, <4"
 dependencies = [
     "httpx~=0.28.1",
     "jsonschema>=4.23,<5",
-    "numpy~=2.5.3",
-    "pillow~=12.3.0",
     "pydantic~=2.13.0",
-    "pydantic-extra-types~=2.11.1",
-    "pyopengl~=3.1.10",
-    "pyopengl-accelerate~=3.1.10",
     "pyside6-essentials~=6.12.0",
     "pyyaml~=6.0.3",
 ]
@@ -27,6 +22,8 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "cython~=3.3.0",
+    # include files of numpy for the Cython build (build_scripts/build_lib.py)
+    "numpy~=2.5.3",
     "setuptools~=84.0.0",
     "mypy~=2.3.1",
     "pre-commit~=4.6.2",
@@ -80,18 +77,9 @@ shortcut_dir = "StartMenuFolder"
 [tool.cxfreeze.build_exe]
 packages = [
     "mir_commander",
-    # the following packages are required by plugins
     "httpx",
-    "PIL",
-    "pydantic_extra_types",
     # the following packages can't automatically be found by cxfreeze
     "logging",
-    "OpenGL",
-    "PySide6.QtOpenGLWidgets",
-    "numpy",
-    "numpy.__init__",
-    "numpy.f2py",
-    "numpy.testing",
 ]
 excludes = ["cython", "pytest", "setuptools", "tkinter"]
 include_files = [
@@ -102,34 +90,6 @@ include_files = [
     [
         "resources/resources.rcc",
         "resources/resources.rcc",
-    ],
-    [
-        "build/lib/plugins",
-        "plugins",
-    ],
-    [
-        "plugins/builtin/file_exporters/loader.py",
-        "plugins/builtin/file_exporters/loader.py",
-    ],
-    [
-        "plugins/builtin/file_importers/loader.py",
-        "plugins/builtin/file_importers/loader.py",
-    ],
-    [
-        "plugins/builtin/programs/loader.py",
-        "plugins/builtin/programs/loader.py",
-    ],
-    [
-        "plugins/builtin/project_nodes/loader.py",
-        "plugins/builtin/project_nodes/loader.py",
-    ],
-    [
-        "plugins/builtin/resources/loader.py",
-        "plugins/builtin/resources/loader.py",
-    ],
-    [
-        "plugins/builtin/resources/resources.rcc",
-        "plugins/builtin/resources/resources.rcc",
     ],
 ]
 include_msvcr = true

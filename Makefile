@@ -1,4 +1,4 @@
-CODE=mir_commander plugins tests
+CODE=mir_commander tests
 PYTHON?=python3.14
 VIRTUAL_ENV?=.venv
 COLOUR_GREEN=\033[0;32m
@@ -52,10 +52,7 @@ mircmd: check-venv  ## Create a symlink to the mircmd script
 resources: check-venv  ## Generate resources
 	@$(VIRTUAL_ENV)/bin/pyside6-lrelease resources/i18n/ru.ts -qm resources/i18n/ru.qm
 	@$(VIRTUAL_ENV)/bin/pyside6-lrelease resources/i18n/en.ts -qm resources/i18n/en.qm
-	@$(VIRTUAL_ENV)/bin/pyside6-lrelease plugins/builtin/resources/i18n/en.ts -qm plugins/builtin/resources/i18n/en.qm
-	@$(VIRTUAL_ENV)/bin/pyside6-lrelease plugins/builtin/resources/i18n/ru.ts -qm plugins/builtin/resources/i18n/ru.qm
 	@$(VIRTUAL_ENV)/bin/pyside6-rcc --binary resources/resources.qrc -o resources/resources.rcc
-	@$(VIRTUAL_ENV)/bin/pyside6-rcc --binary plugins/builtin/resources/resources.qrc -o plugins/builtin/resources/resources.rcc
 	@echo "$(COLOUR_GREEN)Resources generated successfully!$(END_COLOUR)"
 
 .PHONY: scripts
@@ -174,8 +171,6 @@ dist-linux-docker: dist-linux-docker-amd64 dist-linux-docker-arm64  ## Build .Ap
 clean-cpp:  ## Clean C++ build artifacts
 	@find mir_commander -name '*.cpp' -type f -delete
 	@find mir_commander -name '*.c' -type f -delete
-	@find plugins -name '*.cpp' -type f -delete
-	@find plugins -name '*.c' -type f -delete
 	@echo "$(COLOUR_GREEN)C++ build artifacts cleaned successfully!$(END_COLOUR)"
 
 .PHONY: clean-build

@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QCloseEvent, QColor, QResizeEvent, QStandardItem, QWindowStateChangeEvent
-from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QMdiArea, QMdiSubWindow, QMessageBox, QVBoxLayout, QWidget
 
 from mir_commander.docks.program_control_panel import ProgramControlPanelDock
@@ -172,7 +171,6 @@ class MdiArea(QMdiArea):
         super().__init__(*args, **kwargs)
         self._project_window = project_window
 
-        self.setViewport(QOpenGLWidget())
         self.setBackground(QBrush(QColor("#bbbbbb")))
         self.setActivationOrder(QMdiArea.WindowOrder.ActivationHistoryOrder)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)

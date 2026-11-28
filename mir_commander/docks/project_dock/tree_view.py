@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+VISUALIZER = "mircmd:chemistry:molecular_visualizer"
+
+
 class ActionType(Enum):
     OPEN = "open"
 
@@ -68,17 +71,18 @@ class TreeView(QTreeView):
                 open_with_menu.addAction(action)
             result.addMenu(open_with_menu)
 
-        if item.hasChildren():
+        # The structures of the node's subtree in the molecular visualizer, if it is installed.
+        if item.hasChildren() and any(p.manifest.metadata.id == VISUALIZER for p in application.program.get_programs()):
             result.addSeparator()
             view_structures_menu = QMenu(self.tr("View Structures"), result)
             action_vs_child = QAction(text=self.tr("VS_Child"), parent=view_structures_menu)
             action_vs_child.triggered.connect(
-                lambda: self.open_item.emit(item, "mircmd:chemistry:molecular_visualizer", {"all": False})
+                lambda: self.open_item.emit(item, VISUALIZER, {"all": False})
             )
             view_structures_menu.addAction(action_vs_child)
             action_vs_all = QAction(text=self.tr("VS_All"), parent=view_structures_menu)
             action_vs_all.triggered.connect(
-                lambda: self.open_item.emit(item, "mircmd:chemistry:molecular_visualizer", {"all": True})
+                lambda: self.open_item.emit(item, VISUALIZER, {"all": True})
             )
             view_structures_menu.addAction(action_vs_all)
             result.addMenu(view_structures_menu)

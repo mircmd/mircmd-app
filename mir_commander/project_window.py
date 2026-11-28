@@ -1,11 +1,12 @@
 import base64
 import logging
+from collections import deque
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QCoreApplication, QFile, Qt, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QFile, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QCloseEvent, QIcon, QKeySequence, QResizeEvent, QStandardItemModel
 from PySide6.QtWidgets import (
     QApplication,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMdiSubWindow,
     QMenu,
+    QProgressDialog,
     QStatusBar,
     QTabWidget,
 )
@@ -25,7 +27,7 @@ from mir_commander.docks.console_dock import ConsoleDock
 from mir_commander.docks.program_control_panel import ProgramControlPanelDock
 from mir_commander.docks.project_dock.project_dock import ProjectDock
 from mir_commander.export_item_dialog import ExportFileDialog
-from mir_commander.extensions.errors import FileImporterError
+from mir_commander.extensions.process.files import ImportJob
 from mir_commander.item import Item
 from mir_commander.mdi_area import MdiArea
 from mir_commander.project_config import ProjectConfig
@@ -57,6 +59,11 @@ class ProjectWindow(QMainWindow):
         self._license_text = self._load_license()
 
         self._programs_control_panels: dict[str, ProgramControlPanelDock] = {}
+
+        # Files are imported one after another: each by extension processes, without blocking the window.
+        self._imports: deque[tuple[Path, Item | None]] = deque()
+        self._import_job: ImportJob | None = None
+        self._import_progress: QProgressDialog | None = None
 
         self.app_config = app_config
         self.project_config = ProjectConfig()
@@ -104,23 +111,55 @@ class ProjectWindow(QMainWindow):
             return ""
 
     def import_file(self, file_path: Path, parent: Item | None = None):
-        file_importer = cast("Application", QApplication.instance()).file_importer
-        try:
-            logs: list[str] = []
+        """Queues the file; it is imported after the files queued before it."""
+        self._imports.append((file_path, parent))
+        if self._import_job is None:
+            self._next_import()
 
-            parent_item = self._item_model.invisibleRootItem() if parent is None else parent
-            parent_item.appendRow(file_importer.import_file(file_path))
+    def _next_import(self):
+        if not self._imports:
+            return
+        file_path, parent = self._imports.popleft()
+        job = cast("Application", QApplication.instance()).file_importer.import_file(file_path)
+        job.finished.connect(lambda root, error, messages: self._import_finished(job, parent, root, error, messages))
+        progress = QProgressDialog(self.tr("Importing {}…").format(file_path.name), self.tr("Cancel"), 0, 0, self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.canceled.connect(job.cancel)
+        job.progress.connect(lambda fraction, text: self._import_progressed(progress, fraction, text))
+        self._import_job, self._import_progress = job, progress
+        # Shown only for imports that take a while: this is a delay of the dialog, the import is not limited.
+        QTimer.singleShot(500, lambda: progress.show() if self._import_job is job else None)
+        job.start()
 
-            # Show import messages in console
-            self.docks.console.append(f"Imported file: {file_path}")
-            for log in logs:
-                self.docks.console.append(log)
+    @staticmethod
+    def _import_progressed(progress: QProgressDialog, fraction: float | None, text: str):
+        if text:
+            progress.setLabelText(text)
+        if fraction is not None:
+            progress.setMaximum(1000)
+            progress.setValue(int(fraction * 1000))
 
-            self.status_bar.showMessage(self.tr("File imported successfully"), 3000)
-        except FileImporterError as e:
-            logger.error("Failed to import file %s: %s", file_path, e)
-            self.docks.console.append(self.tr("Error importing file {file_path}: {e}").format(file_path=file_path, e=e))
+    def _import_finished(self, job: ImportJob, parent: Item | None, root: Item | None, error: str, messages: list[str]):
+        if self._import_progress is not None:
+            self._import_progress.hide()
+            self._import_progress.deleteLater()
+        self._import_job, self._import_progress = None, None
+        if root is None:
+            logger.error("Failed to import file %s: %s", job.path, error)
+            self.docks.console.append(
+                self.tr("Error importing file {file_path}: {e}").format(file_path=job.path, e=error)
+            )
             self.status_bar.showMessage(self.tr("Failed to import file"), 5000)
+        else:
+            parent_item = self._item_model.invisibleRootItem() if parent is None else parent
+            parent_item.appendRow(root)
+            if parent is not None:
+                self.mdi_area.nodes_inserted(parent, parent.rowCount() - 1, root)
+            self.docks.console.append(f"Imported file: {job.path}")
+            for message in messages:
+                self.docks.console.append(message)
+            self.status_bar.showMessage(self.tr("File imported successfully"), 3000)
+        self._next_import()
 
     @property
     def programs_control_panels(self) -> dict[str, ProgramControlPanelDock]:
@@ -173,6 +212,8 @@ class ProjectWindow(QMainWindow):
     def _setup_menubar_file(self) -> QMenu:
         menu = QMenu(self.tr("File"), self)
         menu.addAction(self._import_file_action())
+        menu.addSeparator()
+        menu.addAction(self._reload_extensions_action())
         menu.addSeparator()
         menu.addAction(self._settings_action())
         menu.addAction(self._close_project_action())
@@ -234,6 +275,12 @@ class ProjectWindow(QMainWindow):
         action = QAction(self.tr("Check for Updates"), self)
         action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
         action.triggered.connect(ApplicationUpdateDialog(app_config=self.app_config, parent=self).show)
+        return action
+
+    def _reload_extensions_action(self) -> QAction:
+        action = QAction(self.tr("Reload Extensions"), self)
+        action.setStatusTip(self.tr("Read the extensions again; programs of changed extensions restart"))
+        action.triggered.connect(lambda: cast("Application", QApplication.instance()).extensions_manager.reload())
         return action
 
     def _import_file_action(self) -> QAction:

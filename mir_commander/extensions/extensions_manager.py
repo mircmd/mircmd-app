@@ -1,10 +1,10 @@
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -15,11 +15,14 @@ from mir_commander.builtin_extensions.molecular_visualizer.control_panel import 
 from mir_commander.builtin_extensions.molecular_visualizer.program import MolecularVisualizerProgram
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.export_format import FileExportFormat
-from mir_commander.extensions.manifest import ExtensionManifest, ExtensionProtocol, ExtensionType, Metadata
-from mir_commander.extensions.wasm import files as wasm_files
-from mir_commander.extensions.wasm import runtime as wasm_runtime
-from mir_commander.extensions.wasm.package import check_files
-from mir_commander.extensions.wasm.program import CAPABILITIES, FrameProgram, WasmProgramExtension, WasmProgramSection
+from mir_commander.extensions.manifest import (
+    CAPABILITIES,
+    ExtensionManifest,
+    ExtensionProtocol,
+    ExtensionType,
+    Metadata,
+)
+from mir_commander.extensions.process.package import check_package, resolve_executable
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 
 logger = logging.getLogger(__name__)
@@ -30,29 +33,35 @@ class Extension:
     path: Path
     manifest: ExtensionManifest
     enabled: bool
+    # What tells a changed package from the same one at a reload: its manifest and its executable.
+    fingerprint: str = ""
 
 
 @dataclass
 class IconsExtension(Extension):
-    icons: dict[str, str]
+    icons: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class FileImporterExtension(Extension):
-    wasm_path: Path
+    executable: Path = Path()
+    # File extensions (".xyz") the importer is tried first for.
+    extensions: list[str] = field(default_factory=list)
 
 
 @dataclass
 class FileExporterExtension(Extension):
-    wasm_path: Path
-    formats: list[FileExportFormat]
+    executable: Path = Path()
+    formats: list[FileExportFormat] = field(default_factory=list)
 
 
 @dataclass
 class ProgramExtension(Extension):
-    supported_node_types: list[str]
-    program_cls: Callable[..., BaseProgram]
-    control_panel_cls: Callable[[], BaseControlPanel] | None
+    supported_node_types: list[str] = field(default_factory=list)
+    program_cls: Callable[..., BaseProgram] = BaseProgram
+    control_panel_cls: Callable[[], BaseControlPanel] | None = None
+    # A program of an extension package (process.program.ProgramPackage); None for a program built into the host.
+    package: Any = None
 
 
 @dataclass
@@ -62,12 +71,13 @@ class ExtensionsRegistry:
     file_exporters: dict[str, FileExporterExtension] = field(default_factory=dict)
     programs: dict[str, ProgramExtension] = field(default_factory=dict)
 
+    def all(self) -> dict[str, Extension]:
+        return {**self.icons, **self.file_importers, **self.file_exporters, **self.programs}
 
-class ExtensionsManager:
-    def __init__(self):
-        self._extensions_registry = ExtensionsRegistry()
 
-        self._extensions_registry.programs["mircmd:chemistry:molecular_visualizer"] = ProgramExtension(
+def _builtin_programs() -> dict[str, ProgramExtension]:
+    return {
+        "mircmd:chemistry:molecular_visualizer": ProgramExtension(
             path=Path(),
             manifest=ExtensionManifest(
                 type=ExtensionType.PROGRAM,
@@ -77,7 +87,8 @@ class ExtensionsManager:
                     name="Molecular Visualizer",
                     version="1.0.0",
                     publisher="mircmd",
-                    description="Advanced 3D visualization tool for molecular structures with interactive controls and multiple rendering modes.",
+                    description="Advanced 3D visualization tool for molecular structures with interactive controls "
+                    "and multiple rendering modes.",
                 ),
             ),
             enabled=True,
@@ -85,6 +96,15 @@ class ExtensionsManager:
             program_cls=MolecularVisualizerProgram,
             control_panel_cls=MolecularVisualizerControlPanel,
         )
+    }
+
+
+class ExtensionsManager:
+    def __init__(self):
+        self._extensions_registry = ExtensionsRegistry(programs=_builtin_programs())
+        self._extensions_dir: Path | None = None
+        # Called after a reload with the ids of the extensions that changed and of those that are gone.
+        self.reload_callbacks: list[Callable[[set[str], set[str]], None]] = []
 
     def load_extensions(self, extensions_dir: Path):
         if not extensions_dir.exists():
@@ -93,14 +113,32 @@ class ExtensionsManager:
         if not extensions_dir.is_dir():
             raise ExtensionsManagerError(f"Extensions directory is not a directory: {extensions_dir}")
 
-        for publisher_entry in extensions_dir.iterdir():
+        self._extensions_dir = extensions_dir
+        for publisher_entry in sorted(extensions_dir.iterdir()):
             self.load_publisher_extensions(publisher_entry)
+
+    def reload(self):
+        """Reads the extensions directory again; the processes of changed extensions are restarted by the callbacks."""
+        if self._extensions_dir is None:
+            return
+        before = self._extensions_registry.all()
+        self._extensions_registry = ExtensionsRegistry(programs=_builtin_programs())
+        try:
+            self.load_extensions(self._extensions_dir)
+        except ExtensionsManagerError as error:
+            logger.error("Failed to reload extensions: %s", error)
+        after = self._extensions_registry.all()
+        changed = {key for key in before.keys() & after.keys() if before[key].fingerprint != after[key].fingerprint}
+        removed = before.keys() - after.keys()
+        logger.info("Extensions reloaded: %d, changed: %d, removed: %d", len(after), len(changed), len(removed))
+        for callback in self.reload_callbacks:
+            callback(changed, removed)
 
     def load_publisher_extensions(self, publisher_entry: Path):
         if not publisher_entry.is_dir():
             return
 
-        for extension_entry in publisher_entry.iterdir():
+        for extension_entry in sorted(publisher_entry.iterdir()):
             try:
                 self.load_extension(extension_entry)
             except ExtensionsManagerError as e:
@@ -115,106 +153,102 @@ class ExtensionsManager:
             raise ExtensionsManagerError(f"Manifest file not found: {manifest_path}")
 
         manifest_content = manifest_path.read_text()
-        manifest = yaml.safe_load(manifest_content)
         try:
-            extension_manifest = ExtensionManifest(**manifest)
-        except ValidationError as e:
-            raise ExtensionsManagerError(f"Invalid manifest: {e}")
+            manifest = ExtensionManifest(**yaml.safe_load(manifest_content))
+        except (ValidationError, TypeError, yaml.YAMLError) as e:
+            raise ExtensionsManagerError(f"Invalid manifest {manifest_path}: {e}")
 
-        if extension_manifest.type == ExtensionType.ICONS:
-            self._load_icons_extension(extension_manifest, extension_entry)
-        elif extension_manifest.type == ExtensionType.FILE_IMPORTER:
-            self._load_file_importer_extension(extension_manifest, extension_entry)
-        elif extension_manifest.type == ExtensionType.FILE_EXPORTER:
-            self._load_file_exporter_extension(extension_manifest, extension_entry)
-        elif extension_manifest.type == ExtensionType.PROGRAM:
-            self._load_program_extension(extension_manifest, manifest, extension_entry)
+        if errors := check_package(extension_entry):
+            raise ExtensionsManagerError(f"Invalid package {manifest.metadata.id}: {'; '.join(errors)}")
 
-    def _load_icons_extension(self, manifest: ExtensionManifest, entry: Path):
+        loaders = {
+            ExtensionType.ICONS: self._load_icons_extension,
+            ExtensionType.FILE_IMPORTER: self._load_file_importer_extension,
+            ExtensionType.FILE_EXPORTER: self._load_file_exporter_extension,
+            ExtensionType.PROGRAM: self._load_program_extension,
+        }
+        extension = loaders[manifest.type](manifest, extension_entry)
+        extension.fingerprint = _fingerprint(manifest_content, extension)
+        registry = self._registry_of(manifest.type)
+        if manifest.metadata.id in registry:
+            raise ExtensionsManagerError(
+                f"Extension {manifest.metadata.id} in {extension_entry} is loaded already from "
+                f"{registry[manifest.metadata.id].path}"
+            )
+        registry[manifest.metadata.id] = extension
+
+    def _registry_of(self, kind: ExtensionType) -> dict[str, Any]:
+        registries: dict[ExtensionType, dict[str, Any]] = {
+            ExtensionType.ICONS: self._extensions_registry.icons,
+            ExtensionType.FILE_IMPORTER: self._extensions_registry.file_importers,
+            ExtensionType.FILE_EXPORTER: self._extensions_registry.file_exporters,
+            ExtensionType.PROGRAM: self._extensions_registry.programs,
+        }
+        return registries[kind]
+
+    def _load_icons_extension(self, manifest: ExtensionManifest, entry: Path) -> IconsExtension:
         json_path = entry / "extension.json"
         if not json_path.exists():
             raise ExtensionsManagerError(f"JSON file not found: {json_path}")
+        return IconsExtension(path=entry, manifest=manifest, enabled=True, icons=json.loads(json_path.read_text()))
 
-        self._extensions_registry.icons[manifest.metadata.id] = IconsExtension(
-            path=entry, manifest=manifest, enabled=True, icons=json.loads(json_path.read_text())
-        )
-
-    def _load_file_importer_extension(self, manifest: ExtensionManifest, entry: Path):
-        wasm_path = entry / "extension.wasm"
-        if not wasm_path.exists():
-            raise ExtensionsManagerError(f"WASM file not found: {wasm_path}")
-
-        self._extensions_registry.file_importers[manifest.metadata.id] = FileImporterExtension(
-            path=entry,
-            manifest=manifest,
-            enabled=True,
-            wasm_path=wasm_path,
-        )
-
-    def _load_file_exporter_extension(self, manifest: ExtensionManifest, entry: Path):
-        wasm_path = entry / "extension.wasm"
-        if not wasm_path.is_file():
-            raise ExtensionsManagerError(f"WASM file not found: {wasm_path}")
+    def _executable(self, manifest: ExtensionManifest, entry: Path, section: object) -> Path:
+        if section is None:
+            raise ExtensionsManagerError(f"Extension {manifest.metadata.id} has no {manifest.type.value} section")
         try:
-            described = [SimpleNamespace(**fmt) for fmt in wasm_files.formats(wasm_path)]
+            return resolve_executable(entry, manifest.executable)
+        except ValueError as error:
+            raise ExtensionsManagerError(f"Extension {manifest.metadata.id}: {error}") from error
+
+    def _load_file_importer_extension(self, manifest: ExtensionManifest, entry: Path) -> FileImporterExtension:
+        executable = self._executable(manifest, entry, manifest.file_importer)
+        assert manifest.file_importer is not None
+        extensions = [suffix.lower() for suffix in manifest.file_importer.extensions]
+        return FileImporterExtension(
+            path=entry, manifest=manifest, enabled=True, executable=executable, extensions=extensions
+        )
+
+    def _load_file_exporter_extension(self, manifest: ExtensionManifest, entry: Path) -> FileExporterExtension:
+        executable = self._executable(manifest, entry, manifest.file_exporter)
+        assert manifest.file_exporter is not None
+        try:
             formats = [
                 FileExportFormat(
                     id=fmt.id,
                     name=fmt.name,
                     extensions=fmt.extensions,
                     supported_node_types=fmt.supported_node_types,
-                    settings_schema=json.loads(fmt.settings_schema) if fmt.settings_schema is not None else None,
+                    settings_schema=_read_schema(entry, fmt.settings_schema),
                 )
-                for fmt in described
+                for fmt in manifest.file_exporter.formats
             ]
-            if not formats or len({fmt.id for fmt in formats}) != len(formats):
+            if len({fmt.id for fmt in formats}) != len(formats):
                 raise ValueError("Exporter must provide formats with unique IDs")
-        except (
-            AttributeError,
-            ValueError,
-            TypeError,
-            SchemaError,
-            wasm_runtime.ExtensionError,
-        ) as error:
+        except (OSError, ValueError, SchemaError, ValidationError) as error:
             raise ExtensionsManagerError(f"Invalid file exporter {manifest.metadata.id}: {error}") from error
-        self._extensions_registry.file_exporters[manifest.metadata.id] = FileExporterExtension(
-            path=entry, manifest=manifest, enabled=True, wasm_path=wasm_path, formats=formats
+        return FileExporterExtension(
+            path=entry, manifest=manifest, enabled=True, executable=executable, formats=formats
         )
 
-    def _load_program_extension(self, manifest: ExtensionManifest, raw: dict[str, Any], entry: Path):
-        program_id = manifest.metadata.id
-        try:
-            section = WasmProgramSection(**raw.get("program", {}))
-        except ValidationError as e:
-            raise ExtensionsManagerError(f"Invalid program manifest {program_id}: {e}")
-        wasm_path = entry / "extension.wasm"
-        if not wasm_path.is_file():
-            raise ExtensionsManagerError(f"WASM file not found: {wasm_path}")
-        errors = check_files(entry.resolve())
+    def _load_program_extension(self, manifest: ExtensionManifest, entry: Path) -> ProgramExtension:
+        from mir_commander.extensions.process.control_panel import ProcessControlPanel
+        from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage
+
+        executable = self._executable(manifest, entry, manifest.program)
+        section = manifest.program
+        assert section is not None
         if unknown := set(section.capabilities) - CAPABILITIES:
-            errors.append(f"Unknown capabilities: {', '.join(sorted(unknown))}")
-        if errors:
-            raise ExtensionsManagerError(f"Invalid program package {program_id}: {'; '.join(errors)}")
-
-        extension = WasmProgramExtension(metadata=manifest.metadata, root=entry, wasm_path=wasm_path, section=section)
-        if section.surface == "gpu":
-            from mir_commander.extensions.wasm.gpu import GpuProgram
-
-            program_cls: Callable[..., BaseProgram] = partial(GpuProgram, extension=extension)
-        else:
-            program_cls = partial(FrameProgram, extension=extension)
-        control_panel_cls: Callable[[], BaseControlPanel] | None = None
-        if section.control_panel is not None:
-            from mir_commander.extensions.wasm.control_panel import WasmControlPanel
-
-            control_panel_cls = partial(WasmControlPanel, extension)
-        self._extensions_registry.programs[program_id] = ProgramExtension(
+            raise ExtensionsManagerError(f"Program {manifest.metadata.id}: unknown capabilities {sorted(unknown)}")
+        package = ProgramPackage(metadata=manifest.metadata, root=entry, executable=executable, section=section)
+        control_panel_cls = partial(ProcessControlPanel, package) if section.control_panel is not None else None
+        return ProgramExtension(
             path=entry,
             manifest=manifest,
             enabled=True,
             supported_node_types=section.supported_node_types,
-            program_cls=program_cls,
+            program_cls=partial(ProcessProgram, package=package),
             control_panel_cls=control_panel_cls,
+            package=package,
         )
 
     def get_icons(self) -> Iterable[IconsExtension]:
@@ -228,3 +262,21 @@ class ExtensionsManager:
 
     def get_programs(self) -> Iterable[ProgramExtension]:
         return self._extensions_registry.programs.values()
+
+
+def _read_schema(entry: Path, path: str | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    file = (entry / path).resolve()
+    if not file.is_relative_to(entry.resolve()):
+        raise ValueError(f"settings schema {path} is outside the package")
+    return json.loads(file.read_text())
+
+
+def _fingerprint(manifest: str, extension: Extension) -> str:
+    digest = hashlib.sha256(manifest.encode())
+    executable = getattr(extension, "executable", None)
+    if isinstance(executable, Path) and executable.is_file():
+        stat = executable.stat()
+        digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
+    return digest.hexdigest()

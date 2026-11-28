@@ -21,6 +21,8 @@ class Item(QStandardItem):
         self._data = data if isinstance(data, NodeData) else NodeData.from_bytes(data)
         self._type = type
         self._actions: list[str] = []
+        # Grows whenever the data change, in place or replaced: extensions read the data again.
+        self._version = 0
 
         self.setEditable(False)
 
@@ -47,6 +49,14 @@ class Item(QStandardItem):
 
     def set_data(self, data: Buffer | NodeData):
         self._data = data if isinstance(data, NodeData) else NodeData.from_bytes(data)
+        self._version += 1
+
+    def get_version(self) -> int:
+        return self._version
+
+    def data_written(self):
+        """The data were changed in place."""
+        self._version += 1
 
     def get_actions(self) -> list[str]:
         return self._actions

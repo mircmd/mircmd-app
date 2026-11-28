@@ -1,4 +1,4 @@
-"""The control panel of a WASM program: the program describes blocks, the host decides how to show them.
+"""The control panel of a program: the program describes blocks, the host decides how to show them.
 
 A block is a view of ui_dsl (Root) with
 - title: the header of the block;
@@ -27,8 +27,7 @@ from pydantic import Field, TypeAdapter
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from mir_commander.extensions.wasm.gpu import GpuProgram
-from mir_commander.extensions.wasm.program import FrameProgram, WasmProgramExtension
+from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 from mir_commander.sdk.ui_dsl.builder import Builder, PatchError
 from mir_commander.sdk.ui_dsl.schema import Root
@@ -48,10 +47,10 @@ class _Block(Root):
 _BLOCKS = TypeAdapter(list[_Block])
 
 
-class WasmControlPanel(BaseControlPanel):
-    def __init__(self, extension: WasmProgramExtension):
+class ProcessControlPanel(BaseControlPanel):
+    def __init__(self, package: ProgramPackage):
         super().__init__()
-        self._extension = extension
+        self._package = package
         self._widget = QWidget()
         self._layout = QVBoxLayout(self._widget)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -59,7 +58,7 @@ class WasmControlPanel(BaseControlPanel):
         # The blocks being shown: their widgets and, by title, their places in the stack.
         self._builder: Builder | None = None
         self._items: dict[str, StackItemLayout] = {}
-        self._program: weakref.ref[FrameProgram | GpuProgram] | None = None
+        self._program: weakref.ref[ProcessProgram] | None = None
         # Blocks collapsed or expanded by the user, by title: kept when the panel is built again.
         self._expanded: dict[str, bool] = {}
 
@@ -67,14 +66,14 @@ class WasmControlPanel(BaseControlPanel):
         return self._widget
 
     def allows_apply_for_all(self) -> bool:
-        section = self._extension.section.control_panel
+        section = self._package.section.control_panel
         return section is not None and section.apply_for_all
 
     def update_event(self, program_state: bytes) -> None:
         pass
 
     def program_activated(self, program: BaseProgram) -> None:
-        if not isinstance(program, FrameProgram | GpuProgram):
+        if not isinstance(program, ProcessProgram):
             return
         current = self._program() if self._program else None
         if current is not program:
@@ -103,7 +102,7 @@ class WasmControlPanel(BaseControlPanel):
             try:
                 content = self._build_blocks(blocks)
             except ValueError as error:  # invalid configs, or invalid operations of their content
-                logger.error("[%s] invalid control panel: %s", self._extension.metadata.id, error)
+                logger.error("[%s] invalid control panel: %s", self._package.metadata.id, error)
                 self._builder, self._items = None, {}
                 content = self._message(self.tr("The program described its control panel incorrectly"))
         if self._content is not None:
@@ -114,7 +113,7 @@ class WasmControlPanel(BaseControlPanel):
 
     def _build_blocks(self, blocks: Any) -> QWidget:
         parsed = _BLOCKS.validate_python(blocks)
-        self._builder = Builder(self._extension.root, self.program_action_signal.emit)
+        self._builder = Builder(self._package.root, self.program_action_signal.emit)
         widgets = [self._builder.build(block) for block in parsed]
         for block, widget in zip(parsed, widgets, strict=True):
             widget.setEnabled(block.enabled)
@@ -136,7 +135,7 @@ class WasmControlPanel(BaseControlPanel):
         try:
             self._builder.patch(operations)
         except PatchError as error:
-            logger.error("[%s] invalid patch of the control panel: %s", self._extension.metadata.id, error)
+            logger.error("[%s] invalid patch of the control panel: %s", self._package.metadata.id, error)
             return
         for item in self._items.values():
             item.update_height()

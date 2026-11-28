@@ -1,6 +1,3 @@
-import json
-import os
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,21 +18,12 @@ from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.extensions_manager import ExtensionsManager, FileExporterExtension
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.manifest import ExtensionManifest
-from mir_commander.extensions.wasm import files as wasm_files
-from mir_commander.extensions.wasm import runtime as wasm_runtime
+from mir_commander.extensions.process.files import ExportJob
 from mir_commander.item import Item
-from mir_commander.node_data import NodeData
 from mir_commander.schema_settings_widget import SchemaSettingsWidget
+from tests.helpers import make_package
 
 NODE_TYPE = "mircmd:chemistry:atomic_coordinates"
-EXTENSIONS_REPO = Path(__file__).resolve().parents[2] / "mircmd-extensions/mircmd-chemistry-extensions"
-WASM = Path(
-    os.environ.get(
-        "MIRCMD_XYZ_EXPORTER_WASM",
-        EXTENSIONS_REPO / "files-exporter/target/wasm32-unknown-unknown/release/files_exporter_extension.wasm",
-    )
-)
-IMPORTER_WASM = EXTENSIONS_REPO / "files-importer/target/wasm32-unknown-unknown/release/files_importer_extension.wasm"
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -69,7 +57,7 @@ def extension(extension_id="test", formats=None):
         },
     )
     return FileExporterExtension(
-        path=Path(), manifest=manifest, enabled=True, wasm_path=WASM, formats=formats or [export_format()]
+        path=Path(), manifest=manifest, enabled=True, executable=Path("exporter"), formats=formats or [export_format()]
     )
 
 
@@ -104,27 +92,12 @@ def test_filters_by_each_format_and_enabled_state():
         exporter.get_format(NODE_TYPE, "disabled", "xyz")
 
 
-def test_validates_settings_before_calling_wasm(item, tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(wasm_files, "export", lambda *args: calls.append(args))
+def test_validates_settings_before_starting_the_exporter(item, tmp_path):
     exporter = exporter_for(extension())
     with pytest.raises(FileExporterError, match="precision"):
         exporter.export_file(item, "test", "xyz", tmp_path / "out.xyz", {"precision": 17})
-    assert not calls
-    exporter.export_file(item, "test", "xyz", tmp_path / "out.xyz", {"title": "Вода"})
-    assert calls[0][1] is item.get_node_data()  # the node's shared memory itself, no copy
-    assert calls[0][2] == "xyz"
-    assert json.loads(calls[0][3]) == {"title": "Вода"}
-    assert calls[0][4] == tmp_path / "out.xyz"
-
-
-def test_wraps_wasm_errors(item, tmp_path, monkeypatch):
-    def fail(*args):
-        raise wasm_runtime.ExtensionError("Cannot write output")
-
-    monkeypatch.setattr(wasm_files, "export", fail)
-    with pytest.raises(FileExporterError, match="Cannot write"):
-        exporter_for(extension()).export_file(item, "test", "xyz", tmp_path / "out.xyz", {})
+    job = exporter.export_file(item, "test", "xyz", tmp_path / "out.xyz", {"title": "Вода"})
+    assert isinstance(job, ExportJob) and job.path == tmp_path / "out.xyz"  # not started: no process yet
 
 
 def test_schema_widgets_preserve_types_and_optional_fields(qapp):
@@ -217,73 +190,17 @@ def test_context_menu_only_shows_export_for_supported_objects(item, qapp, monkey
     assert "Export..." not in [action.text() for action in menu.actions()]
 
 
-def test_loader_rejects_missing_wasm_and_duplicate_formats(tmp_path, monkeypatch):
-    manifest = extension().manifest
+def test_loader_rejects_duplicate_formats_and_missing_schemas(tmp_path, caplog):
+    fmt = {"id": "xyz", "name": "XYZ", "extensions": ["xyz"], "supported_node_types": [NODE_TYPE]}
+    make_package(tmp_path, "file_exporter", "exporter.py", {"file_exporter": {"formats": [fmt, fmt]}}, name="twice")
+    schema = {**fmt, "settings_schema": "schemas/missing.json"}
+    make_package(tmp_path, "file_exporter", "exporter.py", {"file_exporter": {"formats": [schema]}}, name="schema")
     manager = ExtensionsManager()
-    with pytest.raises(ExtensionsManagerError, match="WASM file not found"):
-        manager._load_file_exporter_extension(manifest, tmp_path)
-    (tmp_path / "extension.wasm").touch()
-    fmt = {
-        "id": "xyz",
-        "name": "XYZ",
-        "extensions": ["xyz"],
-        "supported_node_types": [NODE_TYPE],
-        "settings_schema": None,
-    }
-    monkeypatch.setattr(wasm_files, "formats", lambda _: [fmt, fmt])
-    with pytest.raises(ExtensionsManagerError, match="unique IDs"):
-        manager._load_file_exporter_extension(manifest, tmp_path)
-
-
-@pytest.mark.skipif(not WASM.is_file(), reason="Build the XYZ WASM component before integration tests")
-def test_real_wasm_loading_and_dialog_export(item, tmp_path):
-    entry = tmp_path / "extension"
-    entry.mkdir()
-    shutil.copy(WASM, entry / "extension.wasm")
-    shutil.copy(EXTENSIONS_REPO / "files-exporter/manifest.yaml", entry / "manifest.yaml")
-    manager = ExtensionsManager()
-    manager.load_extension(entry)
-    exporter = FileExporter(manager)
-    assert [ext.manifest.metadata.id for ext in exporter.get_exporters(NODE_TYPE)] == ["chemistry-files-exporter"]
-    dialog = ExportFileDialog(item, exporter)
-    dialog._current_settings._fields["title"].widget.setText("Координаты")
-    dialog._current_settings._fields["precision"].widget.setValue(3)
-    target = tmp_path / "координаты.xyz"
-    dialog._file_name_editbox.setText(str(target))
-    dialog.accept()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert target.read_text().splitlines()[:2] == ["1", "Координаты"]
-    assert target.read_text().splitlines()[2].split() == ["O", "1.250", "-2.500", "0.000"]
-
-
-@pytest.mark.skipif(not WASM.is_file(), reason="Build the XYZ WASM module before integration tests")
-def test_real_wasm_rejects_invalid_data_without_overwriting(item, tmp_path):
-    target = tmp_path / "original.xyz"
-    target.write_text("original")
-    for data, fmt, settings in [
-        (NodeData.from_bytes(b"broken data, not a layout"), "xyz", "{}"),
-        (item.get_node_data(), "unex", "{}"),
-        (item.get_node_data(), "xyz", '{"precision":17}'),
-    ]:
-        with pytest.raises(wasm_runtime.ExtensionError):
-            wasm_files.export(WASM, data, fmt, settings, target)
-        assert target.read_text() == "original"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["original.xyz"]  # no temporary files left
-    with pytest.raises(OSError):
-        wasm_files.export(WASM, item.get_node_data(), "xyz", "{}", tmp_path / "missing/out.xyz")
-
-
-@pytest.mark.skipif(not (WASM.is_file() and IMPORTER_WASM.is_file()), reason="Build the importer and exporter")
-def test_wasm_xyz_round_trip(tmp_path):
-    source = tmp_path / "source.xyz"
-    source.write_text("3\nWater\nO 0 0 0\nH 0.7586 0 0.5043\nH -0.7586 0 0.5043\n")
-    _, nodes = wasm_files.import_file(IMPORTER_WASM, source)
-    original = next(node for node in nodes if node.type_id == NODE_TYPE)
-    target = tmp_path / "exported.xyz"
-    wasm_files.export(WASM, original.data, "xyz", '{"title":"Water"}', target)
-    _, restored = wasm_files.import_file(IMPORTER_WASM, target)
-    result = next(node for node in restored if node.type_id == NODE_TYPE)
-    assert bytes(result.data.view()) == bytes(original.data.view())
+    manager.load_extensions(tmp_path)
+    assert list(manager.get_file_exporters()) == []
+    assert "unique IDs" in caplog.text and "missing.json" in caplog.text
+    with pytest.raises(ExtensionsManagerError, match="has no file_exporter section"):
+        manager._load_file_exporter_extension(extension().manifest, tmp_path)
 
 
 def test_switching_formats_with_empty_path(item):

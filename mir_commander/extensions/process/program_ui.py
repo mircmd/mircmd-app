@@ -1,8 +1,8 @@
-"""What a WASM program shows through the host besides its window and control panel: the context menu, dialogs,
+"""What a program shows through the host besides its window and control panel: the context menu, dialogs,
 message boxes, and images it saves. All of it runs on the GUI thread; the programs only describe it (sdk/ui_dsl)."""
 
-import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class _Program(Protocol):
-    extension: Any
+    package: Any
     send_message_signal: Any
 
     def action_event(self, action: str, data: dict[str, Any], instance_index: int) -> None: ...
@@ -34,27 +34,25 @@ class ProgramUi:
 
     @property
     def _id(self) -> str:
-        return self._program.extension.metadata.id
+        return self._program.package.metadata.id
 
     def _emit(self, action: str, payload: dict[str, Any]):
         self._program.action_event(action, payload, 0)
 
-    def handle(self, kind: str, payload: Any):
-        """An event of the program's worker, on the GUI thread."""
+    def handle(self, kind: str, description: Any):
+        """A message of the program: "context_menu" (the items or None), "dialog", "dialog_patch", "message_box"."""
         try:
             if kind == "context_menu":
-                self._set_menu(json.loads(payload) if payload else None)
+                self._set_menu(description)
             elif kind == "dialog":
-                self._show_dialog(json.loads(payload))
+                self._show_dialog(description)
             elif kind == "dialog_patch":
                 # a late patch of a dialog the user has just closed changes nothing
                 if self._dialog is not None:
-                    self._dialog.patch(json.loads(payload))
+                    self._dialog.patch(description)
             elif kind == "message_box":
-                show_message_box(json.loads(payload), self._widget.window())
-            elif kind == "save_image":
-                self._save_image(*payload)
-        except ValueError as error:  # invalid JSON, or a description that does not validate
+                show_message_box(description, self._widget.window())
+        except ValueError as error:  # a description that does not validate
             logger.error("[%s] invalid %s: %s", self._id, kind, error)
 
     # --- the context menu -------------------------------------------------------------------------------
@@ -71,7 +69,7 @@ class ProgramUi:
 
     # --- dialogs ----------------------------------------------------------------------------------------
     def _show_dialog(self, description: Any):
-        dialog = Dialog(description, self._program.extension.root, self._emit, self._widget.window())
+        dialog = Dialog(description, self._program.package.root, self._emit, self._widget.window())
         if self._dialog is not None:
             self._dialog.close()
         self._dialog = dialog
@@ -84,12 +82,11 @@ class ProgramUi:
         dialog.deleteLater()
 
     # --- images -----------------------------------------------------------------------------------------
-    def _save_image(self, path: str, width: int, height: int, rgba: bytes):
-        if not self._program.extension.can_save_images:
-            logger.error("[%s] saves an image without the image.save capability", self._id)
-            return
+    def save_image(self, path: str, width: int, height: int, rgba: bytes, done: Callable[[bool], None]):
+        """Writes the image, asking the user first if the file exists; done(False) if the user declines."""
         if not Path(path).exists():
             self._write_image(path, width, height, rgba)
+            done(True)
             return
         box = QMessageBox(
             QMessageBox.Icon.Warning,
@@ -101,9 +98,11 @@ class ProgramUi:
         yes = box.button(QMessageBox.StandardButton.Yes)
 
         def finished():
-            if box.clickedButton() is yes:
+            saved = box.clickedButton() is yes
+            if saved:
                 self._write_image(path, width, height, rgba)
             box.deleteLater()
+            done(saved)
 
         box.finished.connect(finished)
         box.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -113,7 +112,7 @@ class ProgramUi:
         image = QImage(rgba, width, height, width * 4, QImage.Format.Format_RGBA8888)
         image.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
         writer = QImageWriter(path)
-        name = self._program.extension.metadata.name
+        name = self._program.package.metadata.name
         if writer.write(image):
             self._program.send_message_signal.emit(MessageChannel.CONSOLE, f"{name}: {path} saved successfully")
             self._program.send_message_signal.emit(MessageChannel.STATUS, "Image saved")

@@ -1,0 +1,223 @@
+"""Extension packages, and import and export by extension processes (docs/extensions/README.md)."""
+
+import gc
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from mir_commander.extensions.extensions_manager import ExtensionsManager
+from mir_commander.extensions.file_exporter import FileExporter
+from mir_commander.extensions.file_importer import FileImporter
+from mir_commander.extensions.process.package import platform_key
+from mir_commander.item import Item
+from mir_commander.node_data import ARENAS, NodeData
+from tests.helpers import make_package, pump
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
+
+IMPORTER = {"file_importer": {"extensions": [".test"]}}
+FORMATS = {
+    "file_exporter": {
+        "formats": [
+            {"id": "text", "name": "Text", "extensions": ["txt"], "supported_node_types": ["test:root"]},
+            {"id": "fail", "name": "Fail", "extensions": ["txt"], "supported_node_types": ["test:root"]},
+            {"id": "hang", "name": "Hang", "extensions": ["txt"], "supported_node_types": ["test:root"]},
+        ]
+    }
+}
+
+
+def manager(root: Path) -> ExtensionsManager:
+    extensions = ExtensionsManager()
+    extensions.load_extensions(root)
+    return extensions
+
+
+def run_import(importer: FileImporter, path: Path) -> tuple[Item | None, str, list[str]]:
+    job = importer.import_file(path)
+    result: list = []
+    job.finished.connect(lambda root, error, messages: result.extend([root, error, messages]))
+    job.start()
+    assert pump(lambda: bool(result))
+    return result[0], result[1], result[2]
+
+
+def write(path: Path, text: str) -> Path:
+    path.write_text(text)
+    return path
+
+
+# --- packages ---------------------------------------------------------------------------------------------
+def test_a_package_is_loaded_with_its_executable(tmp_path):
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    importers = list(manager(tmp_path).get_file_importers())
+    assert [e.manifest.metadata.id for e in importers] == ["test:importer"]
+    assert importers[0].executable.name == "importer" and importers[0].extensions == [".test"]
+
+
+@pytest.mark.parametrize(
+    "spoil, error",
+    [
+        (lambda p: (p / "bin" / platform_key() / "importer").chmod(0o644), "not executable"),
+        (lambda p: (p / "bin" / platform_key() / "importer").unlink(), "is missing"),
+        (lambda p: (p / "outside").symlink_to("/tmp"), "links outside the package"),
+    ],
+)
+def test_broken_packages_are_not_loaded(tmp_path, caplog, spoil, error):
+    spoil(make_package(tmp_path, "file_importer", "importer.py", IMPORTER))
+    with caplog.at_level(logging.ERROR):
+        assert list(manager(tmp_path).get_file_importers()) == []
+    assert error in caplog.text
+
+
+def test_an_executable_for_another_platform_only(tmp_path, caplog):
+    package = make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    manifest = (package / "manifest.yaml").read_text().replace(platform_key(), "plan9-mips")
+    (package / "manifest.yaml").write_text(manifest)
+    assert list(manager(tmp_path).get_file_importers()) == []
+    assert f"no executable for {platform_key()}" in caplog.text
+
+
+def test_the_same_id_twice_is_an_error(tmp_path, caplog):
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="one")
+    second = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="two")
+    (second / "manifest.yaml").write_text((second / "manifest.yaml").read_text().replace("test:two", "test:one"))
+    assert len(list(manager(tmp_path).get_file_importers())) == 1
+    assert "is loaded already" in caplog.text
+
+
+def test_unknown_fields_and_capabilities(tmp_path, caplog):
+    make_package(tmp_path, "program", "program.py", {"program": {"supported_node_types": ["t"], "surface": "gpu"}})
+    make_package(
+        tmp_path,
+        "program",
+        "program.py",
+        {"program": {"supported_node_types": ["t"], "capabilities": ["image.save"]}},
+        name="other",
+    )
+    extensions = manager(tmp_path)
+    assert not [p for p in extensions.get_programs() if p.manifest.metadata.publisher == "test"]
+    assert "surface" in caplog.text and "unknown capabilities" in caplog.text
+
+
+def test_reload_tells_changed_and_removed(tmp_path):
+    importer = make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    make_package(tmp_path, "file_exporter", "exporter.py", FORMATS)
+    extensions = manager(tmp_path)
+    calls: list = []
+    extensions.reload_callbacks.append(lambda changed, removed: calls.append((changed, removed)))
+    extensions.reload()
+    assert calls == [(set(), set())]
+    (importer / "manifest.yaml").write_text(
+        (importer / "manifest.yaml").read_text().replace("version: '1'", "version: '2'")
+    )
+    for path in (tmp_path / "test" / "exporter").rglob("*"):
+        if path.is_file():
+            path.unlink()
+    extensions.reload()
+    assert calls[-1] == ({"test:importer"}, {"test:exporter"})
+
+
+# --- import -------------------------------------------------------------------------------------------------
+def test_import_builds_nodes_from_the_buffers_without_a_copy(qapp, tmp_path):
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    root, error, messages = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "a.test", "NODES 300\n"))
+    assert error == "" and root is not None and messages == ["Format: test"]
+    assert (root.text(), root.get_type(), bytes(root.get_data())) == ("root", "test:root", b"root")
+    leaves = [cast(Item, root.child(i)) for i in range(root.rowCount())]
+    assert len(leaves) == 301 and bytes(leaves[7].get_data()) == b"leaf7" and leaves[-1].get_node_data().size == 0
+    # all of them in the one buffer the importer wrote, which is an arena now
+    segments = {leaf.get_node_data().segment for leaf in leaves[:-1]} | {root.get_node_data().segment}
+    assert len(segments) == 1 and None not in segments
+
+
+def test_an_imported_arena_is_freed_with_its_nodes(qapp, tmp_path):
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    root, _, _ = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "a.test", "BIG\n"))
+    assert root is not None and bytes(root.get_data())[-4:] == b"tail"
+    before = len(ARENAS.stats())
+    del root
+    gc.collect()
+    assert len(ARENAS.stats()) == before - 1  # its own arena, returned to the system
+
+
+def test_importers_are_tried_by_extension_first_then_the_others(qapp, tmp_path):
+    make_package(tmp_path, "file_importer", "importer.py", {"file_importer": {"extensions": [".xyz"]}}, name="other")
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="mine")
+    importer = FileImporter(manager(tmp_path))
+    assert [e.manifest.metadata.id for e in importer.candidates(Path("x.TEST"))] == ["test:mine", "test:other"]
+    root, error, _ = run_import(importer, write(tmp_path / "x.test", "NOTMINE\n"))
+    assert root is None and error == "The file format is not recognized"
+
+
+def test_failures_of_importers(qapp, tmp_path):
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    importer = FileImporter(manager(tmp_path))
+    _, error, _ = run_import(importer, write(tmp_path / "e.test", "ERROR\n"))
+    assert error == "test:importer: broken file"
+    _, error, _ = run_import(importer, write(tmp_path / "c.test", "CRASH\n"))
+    assert "test:importer: killed by signal SIGABRT" in error
+    _, error, _ = run_import(importer, write(tmp_path / "b.test", "BADNODE\n"))
+    assert "invalid" in error and "not aligned" in error
+    _, error, _ = run_import(FileImporter(ExtensionsManager()), tmp_path / "b.test")
+    assert error == "No file importers found"
+
+
+def test_an_import_is_cancelled(qapp, tmp_path):
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    job = FileImporter(manager(tmp_path)).import_file(write(tmp_path / "h.test", "HANG\n"))
+    result: list = []
+    job.finished.connect(lambda root, error, messages: result.extend([root, error]))
+    job.start()
+    pump(lambda: False, 0.3)
+    assert not result  # no time limit: it waits
+    job.cancel()
+    assert pump(lambda: bool(result)) and result == [None, "Import cancelled"]
+
+
+# --- export -------------------------------------------------------------------------------------------------
+def export(tmp_path: Path, format_id: str, target: Path, cancel: bool = False) -> str:
+    make_package(tmp_path, "file_exporter", "exporter.py", FORMATS)
+    exporter = FileExporter(manager(tmp_path))
+    item = Item("root", "test:root", b"root data")
+    item.appendRow(Item("child", "test:leaf", NodeData.from_bytes(b"child data")))
+    job = exporter.export_file(item, "test:exporter", format_id, target, {})
+    result: list = []
+    job.finished.connect(result.append)
+    job.start()
+    if cancel:
+        pump(lambda: False, 0.3)
+        job.cancel()
+    assert pump(lambda: bool(result))
+    return result[0]
+
+
+def test_export_writes_the_subtree(qapp, tmp_path):
+    target = tmp_path / "out.txt"
+    assert export(tmp_path, "text", target) == ""
+    lines = target.read_text().splitlines()
+    assert lines == ["settings {}", "root test:root root data", "child test:leaf child data", "outside denied"]
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []  # no temporary file is left
+
+
+def test_a_failed_export_keeps_the_old_file(qapp, tmp_path):
+    target = write(tmp_path / "out.txt", "old")
+    assert export(tmp_path, "fail", target) == "cannot export"
+    assert target.read_text() == "old" and [p for p in tmp_path.iterdir() if p.name.startswith(".")] == []
+
+
+def test_an_export_is_cancelled(qapp, tmp_path):
+    target = write(tmp_path / "out.txt", "old")
+    assert export(tmp_path, "hang", target, cancel=True) == "Export cancelled"
+    assert target.read_text() == "old"
+
+
+def test_the_process_does_not_outlive_the_channel(qapp, tmp_path):
+    """An extension exits when the host closes its channel: nothing keeps running after an import."""
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    run_import(FileImporter(manager(tmp_path)), write(tmp_path / "a.test", "NODES 1\n"))
+    assert not [line for line in os.popen("ps -axo command").read().splitlines() if "extensions/importer.py" in line]

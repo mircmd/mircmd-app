@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QCloseEvent, QColor, QResizeEvent, QStandardItem, QWindowStateChangeEvent
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 class _MdiProgramWindow(QMdiSubWindow):
     _id_counter = 0
 
-    _opened_programs = defaultdict[str, int](int)
+    _opened_programs: ClassVar[defaultdict[str, int]] = defaultdict(int)
 
     def __init__(
         self,
@@ -123,11 +123,10 @@ class _MdiProgramWindow(QMdiSubWindow):
 
     def changeEvent(self, event: QEvent):
         super().changeEvent(event)
-        if isinstance(event, QWindowStateChangeEvent):
-            if self.isMinimized():
-                # NOTE: to prevent
-                # "QWidget::setMinimumSize: (/_MdiProgramWindow) Negative sizes (-1,-1) are not possible" error
-                self.setMinimumSize(0, 0)
+        if isinstance(event, QWindowStateChangeEvent) and self.isMinimized():
+            # NOTE: to prevent
+            # "QWidget::setMinimumSize: (/_MdiProgramWindow) Negative sizes (-1,-1) are not possible" error
+            self.setMinimumSize(0, 0)
 
     def resizeEvent(self, event: QResizeEvent):
         self._resizable_container.resize(event.size().width(), event.size().height())
@@ -137,6 +136,8 @@ class _MdiProgramWindow(QMdiSubWindow):
     def closeEvent(self, event: QCloseEvent):
         if self.isMaximized():
             self.showNormal()
+
+        self.program.close_event()
 
         _MdiProgramWindow._opened_programs[self._program_id] -= 1
         if self.program_control_panel_dock is not None and _MdiProgramWindow._opened_programs[self._program_id] == 0:
@@ -188,13 +189,6 @@ class MdiArea(QMdiArea):
         if window.program_control_panel_dock is not None and w is not None and w.id == window.id:
             window.program_control_panel_dock.control_panel.program_activated(window.program)
 
-    def _update_window_title_handler(self, title: str):
-        w = self.currentSubWindow()
-        if w is None:
-            return
-
-        w.update_title()
-
     def open_program(self, item: QStandardItem, program_id: str, kwargs: dict[str, Any]):
         for window in self.subWindowList():
             # checking if program for this item already opened
@@ -221,12 +215,12 @@ class MdiArea(QMdiArea):
             )
             window.program.send_message_signal.connect(self.program_send_message_signal.emit)
             window.program.update_control_panel_signal.connect(lambda: self._update_control_panel_handler(window))
-            window.program.update_window_title_signal.connect(self._update_window_title_handler)
+            window.program.update_window_title_signal.connect(lambda _title: window.update_title())
             window.show()
         except ProgramError as e:
             logger.error("Failed to open program `%s`: %s", program_id, e)
             error_title = "Program Error"
-            error_message = f"Failed to open program '{program_id}':\n{str(e)}"
+            error_message = f"Failed to open program '{program_id}':\n{e!s}"
         # except Exception as e:
         #     logger.error("Failed to open program `%s`: %s", program_id, e)
         #     error_title = "Unexpected Error"
@@ -239,6 +233,11 @@ class MdiArea(QMdiArea):
             error_dialog.setText(error_title)
             error_dialog.setInformativeText(error_message)
             error_dialog.show()
+
+    def nodes_inserted(self, parent: QStandardItem, row: int, item: QStandardItem):
+        """Nodes were added to the project: programs that show the parent get them."""
+        for window in self.subWindowList():
+            window.program.nodes_inserted_event(parent, row, item)
 
     def update_program_event(self, program_id: str, apply_for_all: bool, key: str, data: dict[str, Any]):
         if apply_for_all is False:

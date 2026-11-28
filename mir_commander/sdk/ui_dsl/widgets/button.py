@@ -5,11 +5,13 @@ from PySide6.QtWidgets import QPushButton, QWidget
 
 from mir_commander.sdk.ui_dsl.widgets.base import Widget
 
+HOST_ICON = "host:"
+
 
 class Button(Widget[QPushButton]):
     type: Literal["button"]
     text: str = ""
-    # A path in the extension's package, or a resource of the application (":/core/icons/eye.png").
+    # A path in the extension's package, or an icon of the host: "host:eye" (docs/extensions/README.md).
     icon: str = ""
     # Without a border, e.g. an icon in a row of a tree.
     flat: bool = False
@@ -32,4 +34,6 @@ class Button(Widget[QPushButton]):
             widget.setStyleSheet("QPushButton { border: none; }" if self.flat else "")
 
     def _icon_path(self) -> str:
-        return self.icon if self.icon.startswith(":/") else str(self.context.extension_path / self.icon)
+        if self.icon.startswith(HOST_ICON):
+            return f":/core/icons/{self.icon.removeprefix(HOST_ICON)}.png"
+        return str(self.context.extension_path / self.icon)

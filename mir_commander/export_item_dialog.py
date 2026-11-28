@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from mir_commander.extensions.errors import FileExporterError
 from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.file_exporter import FileExporter
+from mir_commander.extensions.process.files import ExportJob
 from mir_commander.item import Item
 from mir_commander.schema_settings_widget import SchemaSettingsWidget
 from mir_commander.utils import sanitize_filename
@@ -31,6 +32,7 @@ class ExportFileDialog(QDialog):
         self._file_exporter = file_exporter
         self._settings_widgets: dict[tuple[str, str], SchemaSettingsWidget] = {}
         self._current_settings: SchemaSettingsWidget | None = None
+        self._job: ExportJob | None = None
         self.setWindowTitle(self.tr("Export: {}").format(node.text()))
         self.resize(560, 400)
         main_layout = QVBoxLayout(self)
@@ -138,11 +140,28 @@ class ExportFileDialog(QDialog):
                 != QMessageBox.StandardButton.Yes
             ):
                 return
-            self._file_exporter.export_file(self._node, extension_id, format_id, path, settings)
+            job = self._file_exporter.export_file(self._node, extension_id, format_id, path, settings)
         except FileExporterError as error:
             self._error_label.setText(str(error))
             return
-        super().accept()
+        self._job = job
+        job.finished.connect(self._export_finished)
+        self._export_button.setEnabled(False)
+        self._error_label.setText(self.tr("Exporting…"))
+        job.start()
+
+    def _export_finished(self, error: str):
+        self._job = None
+        self._export_button.setEnabled(True)
+        if error:
+            self._error_label.setText(error)
+        else:
+            super().accept()
+
+    def reject(self):
+        if self._job is not None:
+            self._job.cancel()  # the dialog closes; the job removes its temporary file
+        super().reject()
 
     def _choose_file(self):
         fmt: FileExportFormat | None = self._format_combo_box.currentData()

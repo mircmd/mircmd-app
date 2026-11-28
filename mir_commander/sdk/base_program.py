@@ -52,6 +52,12 @@ class BaseProgram(QObject):
     def node_changed_event(self, node_id: int, details: dict[str, Any] | None) -> None:
         raise NotImplementedError
 
+    def nodes_inserted_event(self, parent: QStandardItem, row: int, item: QStandardItem) -> None:
+        """A node was added to the project, e.g. a file was imported into a node."""
+
+    def close_event(self) -> None:
+        """The window of the program is closing."""
+
     def action_event(self, action: str, data: dict[str, Any], instance_index: int) -> None:
         raise NotImplementedError
 

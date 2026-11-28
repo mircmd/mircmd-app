@@ -11,6 +11,7 @@ from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.file_importer import FileImporter
 from mir_commander.extensions.icons import Icons
+from mir_commander.extensions.process.program import ProgramProcess, extensions_reloaded
 from mir_commander.extensions.program import Program
 from mir_commander.project_window import ProjectWindow
 
@@ -31,6 +32,7 @@ class Application(QApplication):
         self.file_importer = FileImporter(self.extensions_manager)
         self.file_exporter = FileExporter(self.extensions_manager)
         self.program = Program(self.extensions_manager)
+        self.extensions_manager.reload_callbacks.append(self._extensions_reloaded)
 
         self._apply_callbacks = ApplyCallbacks()
         self._config: AppConfig = AppConfig.load(DIR.HOME_MIRCMD / "config.yaml")
@@ -183,12 +185,17 @@ class Application(QApplication):
         else:
             logger.error("Failed to open stylesheet file: %s", styles.errorString())
 
+    def _extensions_reloaded(self, changed: set[str], removed: set[str]):
+        packages = {p.manifest.metadata.id: p.package for p in self.extensions_manager.get_programs() if p.package}
+        extensions_reloaded(changed, removed, packages)
+
     def run(self) -> int:
         self.project_window.show()
         return self.exec()
 
     def close_app(self):
         self._quitting = True
+        ProgramProcess.stop_all()
         self.project_window.close()
         self._config.dump()
         self.quit()

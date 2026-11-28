@@ -1,0 +1,49 @@
+"""Helpers of the tests of extension processes."""
+
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import yaml
+from PySide6.QtWidgets import QApplication
+
+from mir_commander.extensions.process.package import platform_key
+
+EXTENSIONS = Path(__file__).parent / "extensions"
+
+
+def pump(condition, seconds: float = 10.0) -> bool:
+    """Runs the event loop until the condition holds or the time is out."""
+    app = QApplication.instance()
+    assert app is not None
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.002)
+    return condition()
+
+
+def make_package(root: Path, kind: str, script: str, sections: dict[str, Any] | None = None, name: str = "") -> Path:
+    """A package in root/test/<name> whose executable runs tests/extensions/<script> with this Python."""
+    name = name or Path(script).stem
+    package = root / "test" / name
+    executable = package / "bin" / platform_key() / name
+    executable.parent.mkdir(parents=True)
+    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{EXTENSIONS / script}" "$@"\n')
+    executable.chmod(0o755)
+    manifest = {
+        "type": kind,
+        "protocol": "v1",
+        "metadata": {
+            "id": f"test:{name}",
+            "name": name.title(),
+            "version": "1",
+            "publisher": "test",
+            "description": "",
+        },
+        "executable": {platform_key(): f"bin/{platform_key()}/{name}"},
+        **(sections or {}),
+    }
+    (package / "manifest.yaml").write_text(yaml.safe_dump(manifest))
+    return package

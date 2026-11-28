@@ -1,6 +1,11 @@
+"""manifest.yaml of an extension package (docs/extensions/README.md, "Пакет и манифест")."""
+
 from enum import Enum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+PROJECT_WRITE = "project.write"
+CAPABILITIES = {PROJECT_WRITE}
 
 
 class Metadata(BaseModel):
@@ -12,8 +17,8 @@ class Metadata(BaseModel):
 
 
 class ExtensionProtocol(str, Enum):
-    # Core WASM modules with node data in shared memory, mapped read-only into the module:
-    # importers, exporters and programs that draw their window; GPU programs are components (see extensions/wasm).
+    # Extensions are processes started from the package's executables; node data in shared memory is mapped
+    # read-only into them, the interface outside a program's window is described with UI DSL.
     V1 = "v1"
 
 
@@ -24,7 +29,54 @@ class ExtensionType(str, Enum):
     PROGRAM = "program"
 
 
+class ControlPanelSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The panel offers "Apply for all": its actions go to every window of the program, not only the active one.
+    apply_for_all: bool = False
+
+
+class ProgramSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    supported_node_types: list[str] = Field(min_length=1)
+    capabilities: list[str] = Field(default_factory=list)
+    # The program has a control panel; its blocks come from the program itself.
+    control_panel: ControlPanelSection | None = None
+
+
+class FileImporterSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Files with these extensions (".xyz") are offered to the importer first, the others after all such importers.
+    extensions: list[str] = Field(default_factory=list)
+
+
+class ExportFormatSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    extensions: list[str]
+    supported_node_types: list[str]
+    # A JSON Schema of the format's settings: a path in the package.
+    settings_schema: str | None = None
+
+
+class FileExporterSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    formats: list[ExportFormatSection] = Field(min_length=1)
+
+
 class ExtensionManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     type: ExtensionType
     protocol: ExtensionProtocol
     metadata: Metadata
+    # The executable for each platform ("macos-arm64": "bin/macos-arm64/name"), a path in the package.
+    executable: dict[str, str] = Field(default_factory=dict)
+    program: ProgramSection | None = None
+    file_importer: FileImporterSection | None = None
+    file_exporter: FileExporterSection | None = None

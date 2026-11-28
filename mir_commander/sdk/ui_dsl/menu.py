@@ -1,16 +1,19 @@
 """Context menus described by extensions: JSON from the extension, a QMenu of the host.
 
 The items are actions, separators and submenus. An action sends "<id>:<on_trigger>" like the events of widgets.
-Its shortcut works while the focus is in the given widget, whether or not the menu is open.
+Its shortcut ("Mod+ArrowRight", see sdk/keys.py) works while the focus is in the given widget, whether or not the
+menu is open.
 """
 
 from collections.abc import Callable, Iterator
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, field_validator
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QWidget
+
+from mir_commander.sdk.keys import shortcut_sequence
 
 
 class MenuAction(BaseModel):
@@ -21,6 +24,12 @@ class MenuAction(BaseModel):
     status_tip: str = ""
     enabled: bool = True
     on_trigger: str = "trigger"
+
+    @field_validator("shortcut")
+    @classmethod
+    def validate_shortcut(cls, shortcut: str) -> str:
+        shortcut_sequence(shortcut)  # raises ValueError for an unknown key or modifier
+        return shortcut
 
 
 class MenuSeparator(BaseModel):
@@ -72,7 +81,7 @@ def _action(item: MenuAction, emit: Callable[[str, dict[str, Any]], None], short
     action.setStatusTip(item.status_tip)
     action.triggered.connect(lambda: emit(f"{item.id}:{item.on_trigger}", {}))
     if item.shortcut:
-        action.setShortcut(QKeySequence(item.shortcut))
+        action.setShortcut(shortcut_sequence(item.shortcut))
         action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         shortcuts_widget.addAction(action)
     return action

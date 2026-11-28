@@ -1,0 +1,217 @@
+"""Windows of program extensions: one process for all windows, frames, the panel, writes, crashes, hangs."""
+
+import struct
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
+
+from mir_commander.extensions.extensions_manager import ExtensionsManager
+from mir_commander.extensions.process.control_panel import ProcessControlPanel
+from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage, ProgramProcess
+from mir_commander.item import Item
+from tests.helpers import make_package, pump
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
+
+SECTION = {"program": {"supported_node_types": ["test:root"], "capabilities": ["project.write"], "control_panel": {}}}
+
+
+@pytest.fixture
+def package(qapp, tmp_path) -> Iterator[ProgramPackage]:
+    make_package(tmp_path, "program", "program.py", SECTION)
+    extensions = ExtensionsManager()
+    extensions.load_extensions(tmp_path)
+    program = next(p for p in extensions.get_programs() if p.manifest.metadata.id == "test:program")
+    yield program.package
+    ProgramProcess.stop_all()
+
+
+class Window:
+    """A program window as the MDI area holds it, with what it reports."""
+
+    def __init__(self, item: Item, package: ProgramPackage, **args: Any):
+        self.program = ProcessProgram(item=item, package=package, **args)
+        self.messages: list[str] = []
+        self.changes: list[tuple[int, Any]] = []
+        self.program.send_message_signal.connect(lambda _channel, text: self.messages.append(text))
+        self.program.node_changed_signal.connect(lambda node, details: self.changes.append((node, details)))
+        self.view = self.program.view
+        self.view.resize(64, 48)
+        self.view.show()
+        assert pump(lambda: self.view.state == "running" and self.view.frame is not None), self.view.state
+
+    def pixel(self) -> int:
+        assert self.view.frame is not None
+        _, _, _, offset = self.view.frame
+        return struct.unpack_from("<I", self.program.frame.view(offset, 4))[0]
+
+    def act(self, name: str):
+        self.program.action_event(f"{name}:click", {}, 0)
+
+    def wait_message(self, text: str) -> bool:
+        return pump(lambda: any(text in message for message in self.messages))
+
+    def overlay_text(self) -> str:
+        return " ".join(label.text() for label in self.view.findChildren(QLabel) if label.isVisible())
+
+    def button(self, text: str) -> QPushButton:
+        return next(b for b in self.view.findChildren(QPushButton) if b.text() == text and b.isVisible())
+
+    def close(self):
+        self.program.close_event()
+        self.view.close()
+
+
+def node(data: bytes = b"\x80root") -> Item:
+    root = Item("root", "test:root", data)
+    root.appendRow(Item("child", "test:leaf", b"child"))
+    return root
+
+
+def test_windows_of_a_program_share_one_process_and_draw_their_frames(package):
+    first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
+    assert len(ProgramProcess.running) == 1 and len(ProgramProcess.running["test:program"].windows) == 2
+    assert first.pixel() == 0xFF800000 and second.pixel() == 0xFF200000
+    process = ProgramProcess.running["test:program"]._process
+    assert process is not None
+    first.close()
+    second.close()
+    assert pump(lambda: not process.running) and ProgramProcess.running == {}  # the last window stops it
+
+
+def test_a_write_is_seen_by_the_other_windows(package):
+    item = node()
+    writer, reader = Window(item, package), Window(item, package)
+    writer.program.node_changed_signal.connect(reader.program.node_changed_event)  # what the MDI area does
+    version = item.get_version()
+    writer.act("write")
+    assert writer.wait_message("written True")
+    assert bytes(item.get_data())[:1] == b"\x07" and item.get_version() == version + 1
+    assert pump(lambda: writer.changes == [(item.get_id(), {"action": "seven"})])
+    assert reader.wait_message('"op": "data"') and reader.wait_message('"action": "seven"')
+    assert pump(lambda: reader.pixel() == 0xFF070000)  # the reader drew the new data
+
+
+def test_writes_without_a_commit_are_announced_anyway(package):
+    item = node()
+    window = Window(item, package)
+    window.act("nocommit")
+    assert window.wait_message("after the write")
+    assert window.changes == [(item.get_id(), None)] and bytes(item.get_data())[:1] == b"\x09"
+
+
+def test_replace_and_insert(package):
+    item = node()
+    window = Window(item, package)
+    window.act("replace")
+    assert window.wait_message("replaced True")
+    assert bytes(item.get_data()) == b"replaced" and window.changes == [(item.get_id(), {"action": "replace"})]
+    child = Item("imported", "test:leaf", b"new")
+    item.appendRow(child)
+    window.program.nodes_inserted_event(item, item.rowCount() - 1, child)
+    assert window.wait_message('"op": "insert"') and window.wait_message('"name": "imported"')
+
+
+def test_what_a_program_may_not_do(package, tmp_path):
+    window = Window(node(), package)
+    window.act("outside")
+    assert window.wait_message("outside denied")
+    window.act("readonly")
+    assert window.wait_message("readonly ok")  # the arena came with a read-only descriptor
+
+
+def test_without_the_capability_nothing_is_written(qapp, tmp_path):
+    make_package(tmp_path, "program", "program.py", {"program": {"supported_node_types": ["test:root"]}})
+    extensions = ExtensionsManager()
+    extensions.load_extensions(tmp_path)
+    package = next(p for p in extensions.get_programs() if p.manifest.metadata.id == "test:program").package
+    item = node()
+    window = Window(item, package)
+    window.act("write")
+    assert window.wait_message("written False") and bytes(item.get_data())[:1] == b"\x80"
+    ProgramProcess.stop_all()
+
+
+def test_the_control_panel_and_the_menu(package):
+    window = Window(node(), package)
+    panel = ProcessControlPanel(package)
+    panel.program_action_signal.connect(lambda action, data: window.program.action_event(action, data, 0))
+    panel.program_activated(window.program)
+    labels = lambda: {label.text() for label in panel.get_widget().findChildren(QLabel)}
+    assert pump(lambda: "none" in labels())
+    next(b for b in panel.get_widget().findChildren(QPushButton) if b.text() == "patch").click()
+    assert pump(lambda: "clicked" in labels())
+    assert pump(lambda: window.program.ui._menu is not None)
+    menu = window.program.ui._menu
+    assert menu is not None
+    action = menu.actions()[0]
+    assert action.text() == "Go" and action.shortcut().toString() == "Ctrl+G"  # Mod: Cmd on macOS, Ctrl elsewhere
+
+
+def test_dialog_image_title_and_keys(package, tmp_path):
+    image = tmp_path / "image.png"
+    item = node()
+    window = Window(item, package, image=str(image))
+    window.act("dialog")
+    assert pump(lambda: window.program.ui._dialog is not None)
+    window.act("save")
+    assert window.wait_message("saved True") and image.exists()
+    image.write_bytes(b"old")
+    window.messages.clear()
+    window.act("save")  # the file exists: the host asks
+    assert pump(lambda: any(b.isVisible() for b in window.view.findChildren(QMessageBox)))
+    box = next(b for b in window.view.findChildren(QMessageBox) if b.isVisible())
+    box.button(QMessageBox.StandardButton.No).click()
+    assert window.wait_message("saved False") and image.read_bytes() == b"old"
+
+    titles: list[str] = []
+    window.program.update_window_title_signal.connect(titles.append)
+    window.act("show")
+    assert pump(lambda: titles == ["root/child"]) and window.program.get_title() == "root/child"
+
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.ShiftModifier, "A")
+    window.view.keyPressEvent(event)
+    assert window.wait_message("key A KeyA ['shift']")
+
+
+def test_a_crash_leaves_the_last_frame_and_a_restart(package):
+    window = Window(node(), package)
+    window.act("crash")
+    assert pump(lambda: window.view.state == "stopped")
+    assert "Program crashed: killed by signal SIGABRT" in window.overlay_text()
+    assert window.view.frame is not None  # the last frame stays
+    window.button("Restart").click()
+    assert pump(lambda: window.view.state == "running") and pump(lambda: window.pixel() == 0xFF800000)
+
+
+def test_a_hang_is_shown_and_stopped_by_the_user(package):
+    window = Window(node(), package)
+    window.act("hang")
+    window.view.request_render()  # a request the program does not answer
+    assert pump(lambda: window.view.busy, 5)
+    assert "Program is not responding" in window.overlay_text()
+    window.button("Stop").click()
+    assert pump(lambda: window.view.state == "stopped")
+    assert "Restart" in [b.text() for b in window.view.findChildren(QPushButton) if b.isVisible()]
+
+
+def test_a_window_the_program_cannot_open(package):
+    window = ProcessProgram(item=Item("fail-open", "test:root", b"x"), package=package)
+    view = window.view
+    assert pump(lambda: view.state == "stopped")
+    assert "cannot show it" in " ".join(label.text() for label in view.findChildren(QLabel))
+
+
+def test_a_new_version_restarts_the_windows(package, tmp_path):
+    window = Window(node(), package)
+    old = ProgramProcess.running["test:program"]._process
+    ProgramProcess.running["test:program"].reload(package)
+    assert pump(lambda: ProgramProcess.running["test:program"]._process is not old)
+    assert pump(lambda: window.view.state == "running")
+    assert Path(package.executable).exists()

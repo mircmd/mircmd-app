@@ -1,23 +1,21 @@
 """Contents of project nodes in shared memory.
 
-A node's data exists once in RAM. The host keeps a writable mapping; WASM extensions get the same
-physical pages mapped read-only into their linear memory (see extensions/wasm/runtime.py), and
-Python code reads them through read-only memoryviews / numpy views. Nothing is copied when a node
-is shown in several windows.
+A node's data exists once in RAM. The host keeps a writable mapping; extension processes get the same
+physical pages mapped read-only (see docs/extensions/README.md), and Python code reads them through
+read-only memoryviews / numpy views. Nothing is copied when a node is shown in several windows.
 
-Nodes live in arenas: shared memory segments of ARENA_SIZE bytes, each with one file descriptor and
-one host mapping, from which nodes get slices (an offset and a length). A project may have thousands
-of small nodes (the frames of a trajectory): one segment per node would cost a descriptor and a
-mapping each and round every node up to a memory page. A node larger than LARGE_NODE gets an arena
-of its own, returned to the system when the node is freed.
+Nodes live in arenas: shared memory segments, each with one host mapping, from which nodes get slices
+(an offset and a length). A project may have thousands of small nodes (the frames of a trajectory): one
+segment per node would cost descriptors and a mapping each and round every node up to a memory page. A
+node larger than LARGE_NODE gets an arena of its own, returned to the system when the node is freed.
 
-A segment is an anonymous shared memory object with a file descriptor: memfd on Linux, an
-immediately unlinked POSIX shm object on macOS, so nothing is left behind if the process dies.
-Windows has no such descriptor for MAP_FIXED; there the arenas are anonymous mappings and
-extensions get a copy (`fd` is None).
+A segment is an anonymous shared memory object with file descriptors: memfd on Linux, an immediately
+unlinked POSIX shm object on macOS, so nothing is left behind if the process dies. Besides the writable
+descriptor a segment may have a read-only one, the one extension processes get for arenas: a write
+through their mapping is a crash of the extension, not a change of the data. Windows has no such
+descriptors here; there the segments are anonymous mappings, and extension processes are not supported.
 
-Small nodes share memory pages, so an extension that maps a node also sees, read-only, the bytes of
-neighbours in its first and last page.
+Small nodes share memory pages, so a process that maps an arena also sees, read-only, the neighbours.
 """
 
 import bisect
@@ -28,54 +26,115 @@ import os
 import sys
 import threading
 from collections import deque
-from collections.abc import Buffer
+from collections.abc import Buffer, Iterable
 
 ARENA_SIZE = 64 << 20
 LARGE_NODE = ARENA_SIZE // 4
 ALIGNMENT = 16  # node starts: enough for the f64 arrays of the layouts
 
 _names = itertools.count()
+_segment_ids = itertools.count(1)
 
 
-def _align(n: int, a: int) -> int:
+def align(n: int, a: int = ALIGNMENT) -> int:
     return (n + a - 1) // a * a
 
 
-def _anonymous_fd(size: int) -> int | None:
+def slice_size(size: int) -> int:
+    """What a node of `size` bytes takes in an arena."""
+    return align(max(size, 1))
+
+
+def _anonymous_fds(size: int, readonly: bool) -> tuple[int | None, int | None]:
+    """A new shared memory object of `size` bytes: its writable descriptor and, if asked, a read-only one."""
     if sys.platform == "win32":
-        return None
+        return None, None
     if hasattr(os, "memfd_create"):
         fd = os.memfd_create("mircmd-nodes", getattr(os, "MFD_CLOEXEC", 1))
+        ro_fd = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC) if readonly else None
     else:
         import _posixshmem
 
         name = f"/mircmd-{os.getpid()}-{next(_names)}"  # macOS: at most 31 characters
         fd = _posixshmem.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-        _posixshmem.shm_unlink(name)  # the descriptor keeps the memory alive
+        try:
+            ro_fd = _posixshmem.shm_open(name, os.O_RDONLY, 0) if readonly else None
+        finally:
+            _posixshmem.shm_unlink(name)  # the descriptors keep the memory alive
     try:
-        os.ftruncate(fd, size)
+        os.ftruncate(fd, size)  # macOS: only once, the size of a segment is fixed
     except OSError:
         os.close(fd)
+        if ro_fd is not None:
+            os.close(ro_fd)
         raise
-    return fd
+    return fd, ro_fd
 
 
-class Arena:
-    """One shared memory segment and the free space in it. RAM is taken only by pages written to."""
+class Segment:
+    """One shared memory object and the host's writable mapping of it. RAM is taken only by pages written to."""
 
-    def __init__(self, size: int, dedicated: bool):
+    def __init__(self, size: int, readonly_fd: bool = False):
+        self.id = next(_segment_ids)  # the "seg" of the extension protocol
         self.size = size
-        self.dedicated = dedicated  # holds one large node; closed when it is freed
-        self.fd = _anonymous_fd(size)
+        self.fd, self.ro_fd = _anonymous_fds(size, readonly_fd)
         self.map = mmap.mmap(-1 if self.fd is None else self.fd, size)
         anchor = ctypes.c_char.from_buffer(self.map)
         self.address = ctypes.addressof(anchor)  # stays valid while the mapping is open
         del anchor
-        self._free: list[tuple[int, int]] = [(0, size)]  # (offset, length), sorted, coalesced
+
+    def view(self, offset: int, size: int) -> memoryview:
+        return memoryview(self.map)[offset : offset + size]
+
+    def close(self):
+        try:
+            self.map.close()
+        except BufferError:
+            pass  # still exported somewhere: the mapping goes with its last view
+        for fd in (self.fd, self.ro_fd):
+            if fd is not None:
+                os.close(fd)
+        self.fd = self.ro_fd = None
+
+    def __repr__(self) -> str:
+        return f"Segment(id={self.id}, {self.size} bytes)"
+
+
+class Arena:
+    """A segment and the free space in it."""
+
+    def __init__(self, segment: Segment, dedicated: bool, used: Iterable[tuple[int, int]] = ()):
+        """used: (offset, size) of the nodes already in the segment, e.g. written there by an importer."""
+        self.segment = segment
+        self.dedicated = dedicated  # holds one large node; closed when it is freed
+        self._free: list[tuple[int, int]] = []  # (offset, length), sorted, coalesced
+        start = 0
+        for offset, size in sorted(used):
+            if offset > start:
+                self._free.append((start, offset - start))
+            start = offset + slice_size(size)
+        if start < segment.size:
+            self._free.append((start, segment.size - start))
+
+    @classmethod
+    def create(cls, size: int, dedicated: bool) -> "Arena":
+        return cls(Segment(size, readonly_fd=True), dedicated)
+
+    @property
+    def size(self) -> int:
+        return self.segment.size
+
+    @property
+    def map(self) -> mmap.mmap:
+        return self.segment.map
+
+    @property
+    def address(self) -> int:
+        return self.segment.address
 
     def allocate(self, size: int) -> int | None:
         """First fit; returns the offset of the block or None."""
-        size = _align(max(size, 1), ALIGNMENT)
+        size = slice_size(size)
         for i, (offset, length) in enumerate(self._free):
             if length >= size:
                 if length == size:
@@ -86,7 +145,7 @@ class Arena:
         return None
 
     def release(self, offset: int, size: int):
-        size = _align(max(size, 1), ALIGNMENT)
+        size = slice_size(size)
         i = bisect.bisect(self._free, (offset, size))
         self._free.insert(i, (offset, size))
         # merge with the neighbours
@@ -98,32 +157,32 @@ class Arena:
             del self._free[i]
 
     @property
+    def free_bytes(self) -> int:
+        return sum(length for _, length in self._free)
+
+    @property
     def empty(self) -> bool:
         return self._free == [(0, self.size)]
 
     def close(self):
-        try:
-            self.map.close()
-        except BufferError:
-            pass  # still exported somewhere: the mapping goes with its last view
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        self.segment.close()
 
 
 class _Arenas:
-    """All arenas of the process. Nodes are created and freed on any thread (WASM workers too)."""
+    """All arenas of the process. Nodes are created and freed on any thread."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._arenas: list[Arena] = []
         self._released: deque[tuple[Arena, int, int]] = deque()  # slices waiting for the lock
+        # Called with the id of a segment that was closed: extension processes that have it drop it.
+        self.closed_callbacks: list = []
 
     def allocate(self, size: int) -> tuple[Arena, int]:
         with self._lock:
             self._free_released()
             if size > LARGE_NODE:
-                arena = Arena(_align(size, mmap.PAGESIZE), dedicated=True)
+                arena = Arena.create(align(size, mmap.PAGESIZE), dedicated=True)
                 self._arenas.append(arena)
                 offset = arena.allocate(size)
                 assert offset == 0
@@ -131,11 +190,16 @@ class _Arenas:
             for arena in self._arenas:
                 if not arena.dedicated and (offset := arena.allocate(size)) is not None:
                     return arena, offset
-            arena = Arena(ARENA_SIZE, dedicated=False)
+            arena = Arena.create(ARENA_SIZE, dedicated=False)
             self._arenas.append(arena)
             offset = arena.allocate(size)
             assert offset is not None
             return arena, offset
+
+    def adopt(self, arena: Arena):
+        """Takes an arena made of a segment that already holds nodes (see Arena's `used`)."""
+        with self._lock:
+            self._arenas.append(arena)
 
     def release(self, arena: Arena, offset: int, size: int):
         # Called from NodeData.__del__, which the garbage collector may run anywhere, including inside
@@ -156,13 +220,16 @@ class _Arenas:
             # a dedicated arena goes back to the system; of the shared ones, one empty arena is kept
             if arena.empty and (arena.dedicated or len(shared) > 1):
                 self._arenas.remove(arena)
+                segment_id = arena.segment.id
                 arena.close()
+                for callback in self.closed_callbacks:
+                    callback(segment_id)
 
     def stats(self) -> list[tuple[int, int, bool]]:
         """(size, free bytes, dedicated) of every arena."""
         with self._lock:
             self._free_released()
-            return [(a.size, sum(length for _, length in a._free), a.dedicated) for a in self._arenas]
+            return [(a.size, a.free_bytes, a.dedicated) for a in self._arenas]
 
 
 ARENAS = _Arenas()
@@ -190,10 +257,19 @@ class NodeData:
             node_data._arena.map[node_data.offset : node_data.offset + node_data.size] = view
         return node_data
 
+    @classmethod
+    def in_arena(cls, arena: Arena, offset: int, size: int) -> "NodeData":
+        """Bytes already in an adopted arena (written there by an importer): nothing is copied."""
+        node_data = cls(0)
+        node_data.size = size
+        if size:
+            node_data._arena, node_data.offset = arena, offset
+        return node_data
+
     @property
-    def fd(self) -> int | None:
-        """Descriptor of the arena's segment (None: empty data, or no descriptors on this platform)."""
-        return self._arena.fd if self._arena is not None else None
+    def segment(self) -> Segment | None:
+        """The arena's segment (None: empty data)."""
+        return self._arena.segment if self._arena is not None else None
 
     def __buffer__(self, flags: int) -> memoryview:
         if self._arena is None:
@@ -212,11 +288,6 @@ class NodeData:
             start = self.offset + offset
             self._arena.map[start : start + len(view)] = view
 
-    def copy_to(self, address: int):
-        """Copies the bytes to a raw address (an extension's memory where mapping is not possible)."""
-        if self.size:
-            ctypes.memmove(address, self.address, self.size)
-
     @property
     def address(self) -> int:
         """Address of the bytes in the host's writable mapping (0 for empty data)."""
@@ -231,4 +302,5 @@ class NodeData:
         return self.size
 
     def __repr__(self) -> str:
-        return f"NodeData({self.size} bytes at {self.offset}, fd={self.fd})"
+        segment = self.segment
+        return f"NodeData({self.size} bytes at {self.offset} of {segment.id if segment else None})"

@@ -8,19 +8,19 @@ Currently, in Mir Commander we are focused on the development of basic functiona
 
 ## Development
 
-### WASM file export extensions
+### Extensions
 
-File exporters are Rust WASI components, discovered from `manifest.yaml` with
-`type: file_exporter`. Each component advertises formats with their supported
-object types and optional JSON Schema settings. Compatible objects expose
-`Export...` in the tree context menu. The dialog lets you choose an extension,
-format, settings and output file.
+Extensions are executables that the application runs as separate processes: file importers, file
+exporters and programs (windows that show or edit project objects). The data of the objects stays in
+shared memory and is mapped into the processes read-only; the control panel, dialogs and context menus
+of programs are described by the extensions and built by the application. An extension is a directory
+with `manifest.yaml` and an executable for each platform in
+`~/.config/mircmd/extensions/<publisher>/<extension>/`; `Reload Extensions` in the File menu reads them
+again without a restart.
 
-The chemistry repository's `files-exporter` component exports
-`mircmd:chemistry:atomic_coordinates` to XYZ. Build and install it with
-`make install` in that directory, then restart the application. See the
-[protocol documentation](docs/wasm-extensions/README.md)
-for the interface, form rendering and integration tests.
+The chemistry extensions are built and installed with `make install` in each extension's directory of
+the chemistry repository. See the [protocol documentation](docs/extensions/README.md) for the processes,
+the messages, the manifest and signing on macOS.
 
 ### Linux/Mac
 

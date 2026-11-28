@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <style>
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h { font-size: 14px; font-weight: 700; fill: #ffffff; }
+      .hd { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .t { font-size: 12px; fill: #334155; }
+      .s { font-size: 11.5px; fill: #64748b; }
+      .rm { font-size: 11.5px; fill: #b91c1c; }
+    </style>
+  </defs>
+  <rect width="1000" height="470" fill="#ffffff"/>
+  <text x="30" y="40" class="title">План перехода</text>
+  <text x="30" y="62" class="s">Каждый этап заканчивается работающим приложением. Пилот на простой программе до переноса 3D.</text>
+
+  <!-- chevrons -->
+  <g>
+    <path d="M20,84 L168,84 L184,112 L168,140 L20,140 z" fill="#3b82f6"/>
+    <text x="34" y="108" class="h">1. Мост</text>
+    <text x="34" y="127" style="font-size:11.5px;fill:#dbeafe">прототип</text>
+
+    <path d="M178,84 L330,84 L346,112 L330,140 L178,140 L194,112 z" fill="#ef4444"/>
+    <text x="204" y="108" class="h">2. Изоляция</text>
+    <text x="204" y="127" style="font-size:11.5px;fill:#fee2e2">движок QML</text>
+
+    <path d="M340,84 L492,84 L508,112 L492,140 L340,140 L356,112 z" fill="#10b981"/>
+    <text x="366" y="108" class="h">3. Пилот</text>
+    <text x="366" y="127" style="font-size:11.5px;fill:#d1fae5">Cartesian Editor</text>
+
+    <path d="M502,84 L654,84 L670,112 L654,140 L502,140 L518,112 z" fill="#a855f7"/>
+    <text x="528" y="108" class="h">4. 3D-прототип</text>
+    <text x="528" y="127" style="font-size:11.5px;fill:#f3e8ff">Quick3D + буферы</text>
+
+    <path d="M664,84 L816,84 L832,112 L816,140 L664,140 L680,112 z" fill="#7c3aed"/>
+    <text x="690" y="108" class="h">5. Перенос</text>
+    <text x="690" y="127" style="font-size:11.5px;fill:#ede9fe">Mol. Visualizer</text>
+
+    <path d="M826,84 L980,84 L980,140 L826,140 L842,112 z" fill="#475569"/>
+    <text x="852" y="108" class="h">6. Очистка</text>
+    <text x="852" y="127" style="font-size:11.5px;fill:#e2e8f0">protocol v2</text>
+  </g>
+
+  <!-- deliverables -->
+  <text x="20" y="176" class="hd">Результат</text>
+  <g>
+    <rect x="20" y="186" width="150" height="150" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="30" y="206" class="t">PyO3-хост program</text>
+    <text x="30" y="224" class="t">WIT mircmd:program</text>
+    <text x="30" y="242" class="t">Bridge +</text>
+    <text x="30" y="260" class="t">state (QVariantMap)</text>
+    <text x="30" y="278" class="t">демо в QQuickWidget</text>
+    <text x="30" y="296" class="t">внутри MDI</text>
+
+    <rect x="182" y="186" width="150" height="150" rx="8" fill="#fef2f2" stroke="#fecaca"/>
+    <text x="192" y="206" class="t">import allowlist</text>
+    <text x="192" y="224" class="t">пути импорта</text>
+    <text x="192" y="242" class="t">NAM без сети</text>
+    <text x="192" y="260" class="t">JS watchdog</text>
+    <text x="192" y="278" class="t">проверка QML</text>
+    <text x="192" y="296" class="t">негативные тесты</text>
+
+    <rect x="344" y="186" width="150" height="150" rx="8" fill="#ecfdf5" stroke="#a7f3d0"/>
+    <text x="354" y="206" class="t">ProgramListModel</text>
+    <text x="354" y="224" class="t">update-node-data</text>
+    <text x="354" y="242" class="t">рассылка</text>
+    <text x="354" y="260" class="t">node-changed</text>
+    <text x="354" y="278" class="t">config schema</text>
+    <text x="354" y="296" class="t">панель + Apply for all</text>
+
+    <rect x="506" y="186" width="150" height="150" rx="8" fill="#faf5ff" stroke="#e9d5ff"/>
+    <text x="516" y="206" class="t">BufferInstancing</text>
+    <text x="516" y="224" class="t">BufferGeometry</text>
+    <text x="516" y="242" class="t">10⁴–10⁵ атомов</text>
+    <text x="516" y="260" class="t">замер FPS и</text>
+    <text x="516" y="278" class="t">обновления буферов</text>
+    <text x="516" y="296" class="t">решение по подписям</text>
+
+    <rect x="668" y="186" width="150" height="150" rx="8" fill="#f5f3ff" stroke="#ddd6fe"/>
+    <text x="678" y="206" class="t">связи, marching</text>
+    <text x="678" y="224" class="t">cubes в Rust</text>
+    <text x="678" y="242" class="t">сцена и панель</text>
+    <text x="678" y="260" class="t">выделение, кадры</text>
+    <text x="678" y="278" class="t">сохранение</text>
+    <text x="678" y="296" class="t">изображения</text>
+
+    <rect x="830" y="186" width="150" height="150" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="840" y="206" class="t">программы грузятся</text>
+    <text x="840" y="224" class="t">из каталога, как</text>
+    <text x="840" y="242" class="t">остальные</text>
+    <text x="840" y="260" class="t">расширения</text>
+  </g>
+
+  <!-- removed -->
+  <text x="20" y="372" class="hd">Удаляется из приложения</text>
+  <rect x="20" y="382" width="960" height="70" rx="8" fill="#fff7ed" stroke="#fed7aa"/>
+  <text x="36" y="406" class="rm">этап 3: builtin_extensions/cartesian_editor</text>
+  <text x="36" y="428" class="rm">этап 5: molecular_visualizer (OpenGL-рендерер, шейдеры, font atlas, Cython marching cubes)</text>
+  <text x="560" y="406" class="rm">этап 6: BaseProgram, BaseControlPanel, PyOpenGL,</text>
+  <text x="560" y="428" class="rm">QtOpenGLWidgets, ручная регистрация программ</text>
+</svg>

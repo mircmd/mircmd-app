@@ -5,14 +5,14 @@ import shutil
 import sys
 from pathlib import Path
 
-from mir_commander import __version__, logging
+from mir_commander import __version__, log
 from mir_commander.application import Application
 from mir_commander.consts import DIR, FROZEN
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 
 PLATFORM = platform.system().lower()
-logger = logging.getLogger(__name__)
+logger = log.getLogger(__name__)
 
 
 def _setup_app_directories():
@@ -111,7 +111,7 @@ def main():
 
     _setup_app_directories()
 
-    logging.setup()
+    log.setup()
 
     install_cli = args.install_cli if "install_cli" in args else False
     integrate_desktop = args.integrate_desktop if "integrate_desktop" in args else False

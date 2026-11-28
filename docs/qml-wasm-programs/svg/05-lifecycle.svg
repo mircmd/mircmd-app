@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+    <style>
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t { fill: #334155; }
+      .s { font-size: 11.5px; fill: #64748b; }
+      .ln { stroke: #334155; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .err { stroke: #dc2626; stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#arrR); }
+      .lbl { font-size: 11.5px; fill: #475569; }
+      .elbl { font-size: 11.5px; fill: #b91c1c; }
+    </style>
+  </defs>
+  <rect width="1000" height="560" fill="#ffffff"/>
+  <text x="30" y="40" class="title">Жизненный цикл программы</text>
+  <text x="30" y="62" class="s">Окно показывается только после первого пакета состояния. Сбой экземпляра не затрагивает другие окна и панель.</text>
+
+  <!-- install/load -->
+  <rect x="20" y="90" width="180" height="150" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="36" y="114" class="h">1. Загрузка</text>
+  <text x="36" y="138" class="t">manifest.yaml</text>
+  <text x="36" y="158" class="t">protocol · sdk · qt_modules</text>
+  <text x="36" y="178" class="t">qmllint + свои правила</text>
+  <text x="36" y="198" class="t">Component::new (кеш)</text>
+  <text x="36" y="224" class="s">при старте приложения</text>
+
+  <path d="M202,165 L236,165" class="ln"/>
+
+  <rect x="238" y="90" width="200" height="150" rx="12" fill="#faf5ff" stroke="#a855f7"/>
+  <text x="254" y="114" class="h">2. Экземпляр</text>
+  <text x="254" y="138" class="t">новый Store + лимиты</text>
+  <text x="254" y="158" class="t">capabilities из manifest</text>
+  <text x="254" y="178" class="t">instantiate</text>
+  <text x="254" y="198" class="t">init(ctx: node, config…)</text>
+  <text x="254" y="224" class="s">«Открыть в…» на узле</text>
+
+  <path d="M440,165 L474,165" class="ln"/>
+
+  <rect x="476" y="90" width="200" height="150" rx="12" fill="#eef2ff" stroke="#6366f1"/>
+  <text x="492" y="114" class="h">3. Создание UI</text>
+  <text x="492" y="138" class="t">первый пакет применён</text>
+  <text x="492" y="158" class="t">QQmlComponent(Window.qml)</text>
+  <text x="492" y="178" class="t">в контексте Bridge</text>
+  <text x="492" y="198" class="t">QQuickWidget в MDI</text>
+  <text x="492" y="224" class="s">панель создаётся один раз</text>
+
+  <path d="M678,165 L712,165" class="ln"/>
+
+  <rect x="714" y="90" width="266" height="150" rx="12" fill="#ecfdf5" stroke="#10b981"/>
+  <text x="730" y="114" class="h">4. Работа</text>
+  <text x="730" y="138" class="t">dispatch из QML</text>
+  <text x="730" y="158" class="t">node-changed от других программ</text>
+  <text x="730" y="178" class="t">результаты capability</text>
+  <text x="730" y="198" class="t">активация → панель на этот Bridge</text>
+  <text x="730" y="224" class="s">«Apply for all» → всем окнам</text>
+
+  <!-- close -->
+  <path d="M847,242 L847,292" class="ln"/>
+  <text x="856" y="272" class="lbl">закрытие окна</text>
+  <rect x="714" y="294" width="266" height="110" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="730" y="318" class="h">5. Завершение</text>
+  <text x="730" y="342" class="t">checkpoint() → проект</text>
+  <text x="730" y="362" class="t">уничтожить QML-объекты</text>
+  <text x="730" y="382" class="t">освободить буферы, Store</text>
+
+  <!-- failure -->
+  <rect x="238" y="320" width="438" height="210" rx="12" fill="#fef2f2" stroke="#f87171"/>
+  <text x="254" y="344" class="h" fill="#b91c1c">Сбой</text>
+  <text x="254" y="370" class="t">Err из dispatch → пакет отброшен, program.error</text>
+  <text x="254" y="392" class="t">trap · deadline · лимит памяти → Store уничтожен</text>
+  <text x="254" y="414" class="t">JS прерван watchdog → QML-объекты уничтожены</text>
+  <text x="254" y="436" class="t">нарушение протокола → как trap, запись в лог</text>
+  <rect x="254" y="452" width="406" height="62" rx="8" fill="#ffffff" stroke="#fca5a5"/>
+  <text x="266" y="474" class="h">Placeholder хоста в окне</text>
+  <text x="266" y="496" class="t">«Перезапустить» → init + последний checkpoint</text>
+
+  <path d="M800,242 C780,290 720,330 678,360" class="err"/>
+  <text x="722" y="262" class="elbl">ошибка</text>
+  <path d="M338,242 L338,318" class="err"/>
+  <text x="346" y="290" class="elbl">init / instantiate</text>
+  <path d="M576,242 L576,318" class="err"/>
+  <text x="584" y="290" class="elbl">ошибка QML</text>
+
+  <path d="M238,483 C120,483 110,300 300,244" class="ln"/>
+  <text x="40" y="420" class="lbl">перезапуск</text>
+  <text x="40" y="436" class="lbl">экземпляра</text>
+
+  <text x="20" y="520" class="s">Повторные сбои →</text>
+  <text x="20" y="536" class="s">расширение отключается</text>
+  <text x="20" y="552" class="s">до перезапуска приложения</text>
+</svg>

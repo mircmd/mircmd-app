@@ -1,21 +1,25 @@
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import yaml
 from jsonschema.exceptions import SchemaError
 from pydantic import ValidationError
 
-import mir_commander_file_exporter_host
-from mir_commander.builtin_extensions.cartesian_editor.control_panel import CartesianEditorControlPanel
-from mir_commander.builtin_extensions.cartesian_editor.program import CartesianEditorProgram
 from mir_commander.builtin_extensions.molecular_visualizer.control_panel import MolecularVisualizerControlPanel
 from mir_commander.builtin_extensions.molecular_visualizer.program import MolecularVisualizerProgram
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.manifest import ExtensionManifest, ExtensionProtocol, ExtensionType, Metadata
+from mir_commander.extensions.wasm import files as wasm_files
+from mir_commander.extensions.wasm import runtime as wasm_runtime
+from mir_commander.extensions.wasm.package import check_files
+from mir_commander.extensions.wasm.program import CAPABILITIES, FrameProgram, WasmProgramExtension, WasmProgramSection
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 
 logger = logging.getLogger(__name__)
@@ -23,13 +27,13 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class Extension:
+    path: Path
     manifest: ExtensionManifest
     enabled: bool
 
 
 @dataclass
 class IconsExtension(Extension):
-    path: Path
     icons: dict[str, str]
 
 
@@ -47,8 +51,8 @@ class FileExporterExtension(Extension):
 @dataclass
 class ProgramExtension(Extension):
     supported_node_types: list[str]
-    program_cls: type[BaseProgram]
-    control_panel_cls: type[BaseControlPanel] | None
+    program_cls: Callable[..., BaseProgram]
+    control_panel_cls: Callable[[], BaseControlPanel] | None
 
 
 @dataclass
@@ -63,25 +67,8 @@ class ExtensionsManager:
     def __init__(self):
         self._extensions_registry = ExtensionsRegistry()
 
-        self._extensions_registry.programs["mircmd:chemistry:cartesian_editor"] = ProgramExtension(
-            manifest=ExtensionManifest(
-                type=ExtensionType.PROGRAM,
-                protocol=ExtensionProtocol.V1,
-                metadata=Metadata(
-                    id="mircmd:chemistry:cartesian_editor",
-                    name="Cartesian Editor",
-                    version="1.0.0",
-                    publisher="mircmd",
-                    description="Powerful editor for manipulating atomic coordinates with precision and ease.",
-                ),
-            ),
-            enabled=True,
-            supported_node_types=CartesianEditorProgram.get_supported_node_types(),
-            program_cls=CartesianEditorProgram,
-            control_panel_cls=CartesianEditorControlPanel,
-        )
-
         self._extensions_registry.programs["mircmd:chemistry:molecular_visualizer"] = ProgramExtension(
+            path=Path(),
             manifest=ExtensionManifest(
                 type=ExtensionType.PROGRAM,
                 protocol=ExtensionProtocol.V1,
@@ -140,6 +127,8 @@ class ExtensionsManager:
             self._load_file_importer_extension(extension_manifest, extension_entry)
         elif extension_manifest.type == ExtensionType.FILE_EXPORTER:
             self._load_file_exporter_extension(extension_manifest, extension_entry)
+        elif extension_manifest.type == ExtensionType.PROGRAM:
+            self._load_program_extension(extension_manifest, manifest, extension_entry)
 
     def _load_icons_extension(self, manifest: ExtensionManifest, entry: Path):
         json_path = entry / "extension.json"
@@ -147,7 +136,7 @@ class ExtensionsManager:
             raise ExtensionsManagerError(f"JSON file not found: {json_path}")
 
         self._extensions_registry.icons[manifest.metadata.id] = IconsExtension(
-            manifest=manifest, enabled=True, path=entry, icons=json.loads(json_path.read_text())
+            path=entry, manifest=manifest, enabled=True, icons=json.loads(json_path.read_text())
         )
 
     def _load_file_importer_extension(self, manifest: ExtensionManifest, entry: Path):
@@ -156,6 +145,7 @@ class ExtensionsManager:
             raise ExtensionsManagerError(f"WASM file not found: {wasm_path}")
 
         self._extensions_registry.file_importers[manifest.metadata.id] = FileImporterExtension(
+            path=entry,
             manifest=manifest,
             enabled=True,
             wasm_path=wasm_path,
@@ -166,6 +156,7 @@ class ExtensionsManager:
         if not wasm_path.is_file():
             raise ExtensionsManagerError(f"WASM file not found: {wasm_path}")
         try:
+            described = [SimpleNamespace(**fmt) for fmt in wasm_files.formats(wasm_path)]
             formats = [
                 FileExportFormat(
                     id=fmt.id,
@@ -174,14 +165,56 @@ class ExtensionsManager:
                     supported_node_types=fmt.supported_node_types,
                     settings_schema=json.loads(fmt.settings_schema) if fmt.settings_schema is not None else None,
                 )
-                for fmt in mir_commander_file_exporter_host.formats(str(wasm_path))
+                for fmt in described
             ]
             if not formats or len({fmt.id for fmt in formats}) != len(formats):
                 raise ValueError("Exporter must provide formats with unique IDs")
-        except (ImportError, RuntimeError, AttributeError, ValueError, SchemaError) as error:
+        except (
+            AttributeError,
+            ValueError,
+            TypeError,
+            SchemaError,
+            wasm_runtime.ExtensionError,
+        ) as error:
             raise ExtensionsManagerError(f"Invalid file exporter {manifest.metadata.id}: {error}") from error
         self._extensions_registry.file_exporters[manifest.metadata.id] = FileExporterExtension(
-            manifest=manifest, enabled=True, wasm_path=wasm_path, formats=formats
+            path=entry, manifest=manifest, enabled=True, wasm_path=wasm_path, formats=formats
+        )
+
+    def _load_program_extension(self, manifest: ExtensionManifest, raw: dict[str, Any], entry: Path):
+        program_id = manifest.metadata.id
+        try:
+            section = WasmProgramSection(**raw.get("program", {}))
+        except ValidationError as e:
+            raise ExtensionsManagerError(f"Invalid program manifest {program_id}: {e}")
+        wasm_path = entry / "extension.wasm"
+        if not wasm_path.is_file():
+            raise ExtensionsManagerError(f"WASM file not found: {wasm_path}")
+        errors = check_files(entry.resolve())
+        if unknown := set(section.capabilities) - CAPABILITIES:
+            errors.append(f"Unknown capabilities: {', '.join(sorted(unknown))}")
+        if errors:
+            raise ExtensionsManagerError(f"Invalid program package {program_id}: {'; '.join(errors)}")
+
+        extension = WasmProgramExtension(metadata=manifest.metadata, root=entry, wasm_path=wasm_path, section=section)
+        if section.surface == "gpu":
+            from mir_commander.extensions.wasm.gpu import GpuProgram
+
+            program_cls: Callable[..., BaseProgram] = partial(GpuProgram, extension=extension)
+        else:
+            program_cls = partial(FrameProgram, extension=extension)
+        control_panel_cls: Callable[[], BaseControlPanel] | None = None
+        if section.control_panel is not None:
+            from mir_commander.extensions.wasm.control_panel import WasmControlPanel
+
+            control_panel_cls = partial(WasmControlPanel, extension)
+        self._extensions_registry.programs[program_id] = ProgramExtension(
+            path=entry,
+            manifest=manifest,
+            enabled=True,
+            supported_node_types=section.supported_node_types,
+            program_cls=program_cls,
+            control_panel_cls=control_panel_cls,
         )
 
     def get_icons(self) -> Iterable[IconsExtension]:

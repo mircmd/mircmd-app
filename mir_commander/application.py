@@ -110,7 +110,6 @@ class Application(QApplication):
             self.setPalette(palette)
 
     def _register_resources(self):
-        print(DIR.RESOURCES)
         for file in DIR.RESOURCES.glob("*.rcc"):
             if QResource.registerResource(str(file)) is False:
                 logger.error("Failed to register resource %s", file)

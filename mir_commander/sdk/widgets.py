@@ -1,6 +1,6 @@
 from typing import Any
 
-from PySide6.QtCore import QPoint, QPropertyAnimation, QRect, Qt, Signal
+from PySide6.QtCore import QAbstractAnimation, QPoint, QPropertyAnimation, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QMouseEvent, QRegion, QResizeEvent
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -148,6 +148,7 @@ class StackItemLayout(QVBoxLayout):
 
         self._expanded = expanded
         self._widget = widget
+        self._scroll_area = scroll_area
         self._widget_height = self._widget_current_height = self._widget.sizeHint().height()
         self._animation_max = QPropertyAnimation(scroll_area, b"maximumHeight")
         self._animation_max.setDuration(200)
@@ -167,6 +168,14 @@ class StackItemLayout(QVBoxLayout):
     @property
     def expanded(self) -> bool:
         return self._expanded
+
+    def update_height(self):
+        """Follows a change of the size of the content (rows added to a table), if the item is expanded."""
+        if not self._expanded or self._animation_max.state() == QAbstractAnimation.State.Running:
+            return
+        height = self._widget.sizeHint().height()
+        self._scroll_area.setMinimumHeight(height)
+        self._scroll_area.setMaximumHeight(height)
 
     def toggle_expand(self):
         self._expanded = not self._expanded
@@ -196,8 +205,12 @@ class VerticalStackLayout(QVBoxLayout):
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(0)
 
-    def add_widget(self, title: str, widget: QWidget, expanded: bool = True, *args: Any, **kwargs: Any):
-        super().addLayout(StackItemLayout(title, widget, expanded), *args, **kwargs)
+    def add_widget(
+        self, title: str, widget: QWidget, expanded: bool = True, *args: Any, **kwargs: Any
+    ) -> StackItemLayout:
+        item = StackItemLayout(title, widget, expanded)
+        super().addLayout(item, *args, **kwargs)
+        return item
 
 
 class TitleBarIcon(QLabel):
@@ -322,7 +335,8 @@ class MdiSubWindowBody(QFrame):
         super().__init__(*args, **kwargs)
         self._widget = widget
         self._layout = QHBoxLayout()
-        self._layout.setContentsMargins(0, 0, 0, 0)
+        # The window's 1px border (ResizableContainer) stays free: a program with a native view would cover it.
+        self._layout.setContentsMargins(1, 0, 1, 1)
         self._layout.setSpacing(0)
         self._layout.addWidget(widget)
         self.setLayout(self._layout)
@@ -367,7 +381,8 @@ class ResizableContainer(QFrame):
             return "bottom"
         return ""
 
-    def _update_cursor(self, edge: str):
+    @staticmethod
+    def cursor_for(edge: str) -> Qt.CursorShape:
         cursor_map = {
             "top": Qt.CursorShape.SizeVerCursor,
             "bottom": Qt.CursorShape.SizeVerCursor,
@@ -378,8 +393,30 @@ class ResizableContainer(QFrame):
             "top_right": Qt.CursorShape.SizeBDiagCursor,
             "bottom_left": Qt.CursorShape.SizeBDiagCursor,
         }
+        return cursor_map.get(edge, Qt.CursorShape.ArrowCursor)
 
-        self.setCursor(cursor_map.get(edge, Qt.CursorShape.ArrowCursor))
+    def _update_cursor(self, edge: str):
+        self.setCursor(self.cursor_for(edge))
+
+    # Resizing driven from outside: a native view (e.g. a GPU program's surface) lies above this overlay
+    # and gets the mouse itself, so it asks the overlay what is under the cursor and resizes through it.
+    def edge_at(self, global_pos: QPoint) -> str:
+        """The resize edge under a point in global coordinates, or "" when the window cannot be resized."""
+        if self._parent.isMaximized() or self._parent.isMinimized():
+            return ""
+        return self._get_resize_edge(self.mapFromGlobal(global_pos))
+
+    def begin_resize(self, edge: str, global_pos: QPoint):
+        self._resize_edge = edge
+        self._resize_start_geometry = self._parent.geometry()
+        self._resize_start_mouse_pos = global_pos
+
+    def resize_to(self, global_pos: QPoint):
+        if self._resize_edge:
+            self._perform_resize(global_pos)
+
+    def end_resize(self):
+        self._resize_edge = ""
 
     def _perform_resize(self, global_pos: QPoint):
         delta = global_pos - self._resize_start_mouse_pos
@@ -429,9 +466,7 @@ class ResizableContainer(QFrame):
             pos = event.position().toPoint()
             edge = self._get_resize_edge(pos)
             if edge:
-                self._resize_edge = edge
-                self._resize_start_geometry = self._parent.geometry()
-                self._resize_start_mouse_pos = event.globalPosition().toPoint()
+                self.begin_resize(edge, event.globalPosition().toPoint())
                 self.grabMouse()
                 event.accept()
 

@@ -146,11 +146,10 @@ cdef dict _symbol_to_number_map = {}
 cdef list _symbol_by_index = [None] * ARRAY_SIZE
 
 cdef list _cached_radii_list_val = []
-cdef list _cached_all_symbols_val = []
 
 
 def _initialize():
-    global _cached_radii_list_val, _cached_all_symbols_val
+    global _cached_radii_list_val
 
     cdef int atomic_num
     cdef str symbol
@@ -168,7 +167,6 @@ def _initialize():
             _symbol_to_number_map[symbol.lower()] = atomic_num
 
     _cached_radii_list_val = [item[2] for item in _raw_symbols[1:]]
-    _cached_all_symbols_val = [item[1] for item in _raw_symbols]
 
 _initialize()
 
@@ -200,10 +198,6 @@ cpdef double atom_single_bond_covalent_radius(int atomic_number):
 
 cpdef list atom_single_bond_covalent_radius_list():
     return _cached_radii_list_val
-
-
-cpdef list all_symbols():
-    return _cached_all_symbols_val
 
 
 cnp.import_array()

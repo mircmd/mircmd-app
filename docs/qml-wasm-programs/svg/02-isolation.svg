@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <style>
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t { fill: #334155; }
+      .s { font-size: 11.5px; fill: #64748b; }
+      .x { fill: #b91c1c; font-weight: 700; }
+      .ok { fill: #047857; font-weight: 700; }
+    </style>
+  </defs>
+  <rect width="1000" height="640" fill="#ffffff"/>
+  <text x="30" y="40" class="title">Границы изоляции: что существует для расширения</text>
+  <text x="30" y="62" class="s">Недоступное не «запрещено правилами», а отсутствует в мире расширения. Каждая стрелка через границу проходит через проверку хоста.</text>
+
+  <!-- Outer: host process -->
+  <rect x="30" y="85" width="600" height="530" rx="16" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="48" y="110" class="h" fill="#475569">Процесс приложения</text>
+
+  <!-- Layer: host internals (not reachable) -->
+  <rect x="50" y="125" width="560" height="470" rx="14" fill="#fef2f2" stroke="#f87171" stroke-dasharray="7 4" stroke-width="1.4"/>
+  <text x="68" y="148" class="h" fill="#b91c1c">Политика хоста</text>
+  <text x="68" y="167" class="s">отдельный QQmlEngine · пустой корневой контекст · пути импорта · NAM без сети · Store на окно</text>
+
+  <!-- Layer: allowed surface -->
+  <rect x="80" y="185" width="500" height="390" rx="12" fill="#eef2ff" stroke="#6366f1" stroke-width="1.4"/>
+  <text x="98" y="209" class="h" fill="#4338ca">Поверхность API для расширения</text>
+
+  <rect x="98" y="222" width="220" height="118" rx="8" fill="#ffffff" stroke="#a5b4fc"/>
+  <text x="110" y="243" class="h">QML-модули (allowlist)</text>
+  <text x="110" y="264" class="t">QtQuick, QtQuick.Controls</text>
+  <text x="110" y="283" class="t">QtQuick.Layouts</text>
+  <text x="110" y="302" class="t">QtQuick3D (без custom</text>
+  <text x="110" y="321" class="t">материалов по умолчанию)</text>
+
+  <rect x="342" y="222" width="220" height="118" rx="8" fill="#ffffff" stroke="#a5b4fc"/>
+  <text x="354" y="243" class="h">SDK MirCommander.Program</text>
+  <text x="354" y="264" class="t">ProgramContext: state, models</text>
+  <text x="354" y="283" class="t">BufferInstancing/Geometry</text>
+  <text x="354" y="302" class="t">Theme · Dialogs</text>
+  <text x="354" y="321" class="t">Shortcuts</text>
+
+  <rect x="98" y="354" width="464" height="68" rx="8" fill="#ffffff" stroke="#a5b4fc"/>
+  <text x="110" y="375" class="h">WIT-импорты (по capabilities из manifest)</text>
+  <text x="110" y="396" class="t">ui-state: set · model-* · buffer-*</text>
+  <text x="110" y="414" class="t">host: log · notify · set-title · get-node · update-node-data · request-save-file</text>
+
+  <!-- Extension core -->
+  <rect x="140" y="440" width="380" height="118" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.6"/>
+  <text x="158" y="464" class="h" fill="#047857">Расширение-программа</text>
+  <rect x="158" y="476" width="164" height="66" rx="8" fill="#ffffff" stroke="#6ee7b7"/>
+  <text x="170" y="500" class="h">qml/*.qml</text>
+  <text x="170" y="522" class="s">представление</text>
+  <rect x="338" y="476" width="164" height="66" rx="8" fill="#ffffff" stroke="#6ee7b7"/>
+  <text x="350" y="500" class="h">extension.wasm</text>
+  <text x="350" y="522" class="s">состояние и логика</text>
+
+  <!-- Right side: absent -->
+  <rect x="660" y="85" width="310" height="530" rx="16" fill="#ffffff" stroke="#f87171" stroke-width="1.4"/>
+  <text x="680" y="112" class="h" fill="#b91c1c">Отсутствует для расширения</text>
+
+  <g transform="translate(680,140)">
+    <text y="0" class="x">✕</text><text x="22" y="0" class="t">файловая система (WASI и QML)</text>
+    <text y="30" class="x">✕</text><text x="22" y="30" class="t">сеть: XHR, Image по http, сокеты</text>
+    <text y="60" class="x">✕</text><text x="22" y="60" class="t">Python, PySide6, QObject хоста</text>
+    <text y="90" class="x">✕</text><text x="22" y="90" class="t">QML/JS-файлы вне пакета</text>
+    <text y="120" class="x">✕</text><text x="22" y="120" class="t">Qt.labs.*, LocalStorage,</text>
+    <text x="22" y="138" class="t">QtQuick.Dialogs, Multimedia,</text>
+    <text x="22" y="156" class="t">WebEngine, WebSockets</text>
+    <text y="186" class="x">✕</text><text x="22" y="186" class="t">env, процессы, системные API</text>
+    <text y="216" class="x">✕</text><text x="22" y="216" class="t">память и Store других окон</text>
+    <text y="246" class="x">✕</text><text x="22" y="246" class="t">шейдеры (без отдельной capability)</text>
+  </g>
+
+  <line x1="680" y1="410" x2="950" y2="410" stroke="#e2e8f0"/>
+  <text x="680" y="436" class="h">Защита от зависаний</text>
+  <g transform="translate(680,462)">
+    <text y="0" class="ok">✓</text><text x="22" y="0" class="t">WASM: epoch deadline → trap</text>
+    <text y="26" class="ok">✓</text><text x="22" y="26" class="t">JS: watchdog → setInterrupted</text>
+    <text y="52" class="ok">✓</text><text x="22" y="52" class="t">лимиты памяти, буферов, моделей</text>
+    <text y="78" class="ok">✓</text><text x="22" y="78" class="t">placeholder + перезапуск окна</text>
+  </g>
+  <text x="680" y="576" class="s">Остаточный риск: QML не формальная</text>
+  <text x="680" y="592" class="s">песочница → модель доверия к издателю</text>
+</svg>

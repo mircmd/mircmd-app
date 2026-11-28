@@ -9,7 +9,10 @@ from mir_commander.sdk.ui_dsl.widgets.base import Widget
 class Button(Widget[QPushButton]):
     type: Literal["button"]
     text: str = ""
+    # A path in the extension's package, or a resource of the application (":/core/icons/eye.png").
     icon: str = ""
+    # Without a border, e.g. an icon in a row of a tree.
+    flat: bool = False
 
     on_click: str = ""
 
@@ -24,4 +27,9 @@ class Button(Widget[QPushButton]):
         if "text" in changed:
             widget.setText(self.text)
         if "icon" in changed:
-            widget.setIcon(QIcon(str(self.context.extension_path / self.icon)) if self.icon else QIcon())
+            widget.setIcon(QIcon(self._icon_path()) if self.icon else QIcon())
+        if "flat" in changed:
+            widget.setStyleSheet("QPushButton { border: none; }" if self.flat else "")
+
+    def _icon_path(self) -> str:
+        return self.icon if self.icon.startswith(":/") else str(self.context.extension_path / self.icon)

@@ -15,7 +15,10 @@ class HorizontalLayout(Layout):
         layout = QHBoxLayout()
         for item in self.items:
             if isinstance(item.item, Space):
-                layout.addSpacing(item.item.size)
+                if item.item.stretch:
+                    layout.addStretch(item.item.size)
+                else:
+                    layout.addSpacing(item.item.size)
             elif isinstance(item.item, Widget):
                 if q_widget := item.item.build(context, parent):
                     layout.addWidget(q_widget, alignment=ALIGN.get(item.align, AlignLeft))

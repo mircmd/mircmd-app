@@ -156,11 +156,6 @@ def atom_single_bond_covalent_radius_list() -> list[float]:
     return [item[2] for item in _symbols[1:]]
 
 
-@cache
-def all_symbols() -> list[str]:
-    return [symbol for _, symbol, _ in _symbols]
-
-
 def build_bonds(
     atomic_num: list[int],
     x: list[float],

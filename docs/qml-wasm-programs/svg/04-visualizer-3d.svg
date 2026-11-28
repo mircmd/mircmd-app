@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 680" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <style>
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t { fill: #334155; }
+      .s { font-size: 11.5px; fill: #64748b; }
+      .code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 11.5px; fill: #4338ca; }
+      .ln { stroke: #334155; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .lnd { stroke: #334155; stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1000" height="680" fill="#ffffff"/>
+  <text x="30" y="40" class="title">Molecular Visualizer: WASM считает, Qt Quick 3D рисует</text>
+  <text x="30" y="62" class="s">Вариант A. Без собственных шейдеров и OpenGL: RHI выбирает Metal / Vulkan / Direct3D / OpenGL сам.</text>
+
+  <!-- column 1: project data -->
+  <rect x="20" y="90" width="200" height="300" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="36" y="114" class="h">Данные проекта</text>
+  <text x="36" y="132" class="s">host.get-node (postcard)</text>
+  <rect x="36" y="146" width="168" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="48" y="168" class="t">atomic_coordinates</text>
+  <text x="48" y="186" class="s">Z, x, y, z</text>
+  <rect x="36" y="210" width="168" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="48" y="232" class="t">volume_cube</text>
+  <text x="48" y="250" class="s">сетка скалярного поля</text>
+  <rect x="36" y="274" width="168" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="48" y="296" class="t">группа координат</text>
+  <text x="48" y="314" class="s">кадры оптимизации/скана</text>
+  <text x="36" y="356" class="s">node-changed → пересчёт</text>
+  <text x="36" y="372" class="s">только затронутых буферов</text>
+
+  <path d="M222,240 L262,240" class="ln"/>
+
+  <!-- column 2: wasm -->
+  <rect x="264" y="90" width="230" height="300" rx="12" fill="#faf5ff" stroke="#a855f7"/>
+  <text x="280" y="114" class="h" fill="#7e22ce">extension.wasm (Rust)</text>
+  <text x="280" y="140" class="t">декодирование postcard</text>
+  <text x="280" y="162" class="t">стиль: радиусы, цвета</text>
+  <text x="280" y="184" class="t">поиск связей</text>
+  <text x="280" y="206" class="t">marching cubes → меш</text>
+  <text x="280" y="228" class="t">оси, подписи, выделение</text>
+  <text x="280" y="250" class="t">кадры prev / next</text>
+  <line x1="280" y1="266" x2="478" y2="266" stroke="#e9d5ff"/>
+  <text x="280" y="288" class="s">результат — только буферы:</text>
+  <text x="280" y="308" class="code">buffer-set("atoms", …)</text>
+  <text x="280" y="326" class="code">buffer-set("bonds", …)</text>
+  <text x="280" y="344" class="code">buffer-set("iso:1", …)</text>
+  <text x="280" y="368" class="s">+ ui-state.set(стиль, оси, фон)</text>
+
+  <path d="M496,240 L536,240" class="ln"/>
+
+  <!-- column 3: SDK host types -->
+  <rect x="538" y="90" width="200" height="300" rx="12" fill="#eef2ff" stroke="#6366f1"/>
+  <text x="554" y="114" class="h" fill="#4338ca">SDK (хост)</text>
+  <text x="554" y="132" class="s">проверка layout и размеров</text>
+  <rect x="554" y="146" width="168" height="74" rx="8" fill="#ffffff" stroke="#a5b4fc"/>
+  <text x="566" y="168" class="t">BufferInstancing</text>
+  <text x="566" y="186" class="s">QQuick3DInstancing</text>
+  <text x="566" y="204" class="s">pos · scale · rot · color</text>
+  <rect x="554" y="230" width="168" height="74" rx="8" fill="#ffffff" stroke="#a5b4fc"/>
+  <text x="566" y="252" class="t">BufferGeometry</text>
+  <text x="566" y="270" class="s">QQuick3DGeometry</text>
+  <text x="566" y="288" class="s">вершины · индексы</text>
+  <text x="554" y="330" class="s">bytes → QByteArray без</text>
+  <text x="554" y="346" class="s">поэлементной обработки</text>
+
+  <path d="M740,240 L780,240" class="ln"/>
+
+  <!-- column 4: QML scene -->
+  <rect x="782" y="90" width="198" height="300" rx="12" fill="#ecfdf5" stroke="#10b981"/>
+  <text x="798" y="114" class="h" fill="#047857">Window.qml</text>
+  <text x="798" y="138" class="code">View3D {</text>
+  <text x="810" y="156" class="code">SceneEnvironment</text>
+  <text x="822" y="172" class="s">OIT WeightedBlended</text>
+  <text x="810" y="192" class="code">Model #Sphere</text>
+  <text x="822" y="208" class="s">instancing: atoms</text>
+  <text x="810" y="228" class="code">Model #Cylinder</text>
+  <text x="822" y="244" class="s">instancing: bonds</text>
+  <text x="810" y="264" class="code">Model</text>
+  <text x="822" y="280" class="s">geometry: iso:1</text>
+  <text x="810" y="300" class="code">Axes · Labels</text>
+  <text x="810" y="318" class="code">Camera</text>
+  <text x="798" y="336" class="code">}</text>
+  <text x="798" y="370" class="s">материалы, свет, MSAA — Qt</text>
+
+  <!-- RHI bar -->
+  <path d="M881,392 L881,422" class="ln"/>
+  <rect x="20" y="424" width="960" height="52" rx="10" fill="#0f172a"/>
+  <text x="40" y="455" style="fill:#ffffff;font-weight:700">Qt Quick 3D → QRhi</text>
+  <rect x="300" y="436" width="120" height="28" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="360" y="455" text-anchor="middle" style="fill:#e2e8f0">Metal</text>
+  <rect x="432" y="436" width="120" height="28" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="492" y="455" text-anchor="middle" style="fill:#e2e8f0">Vulkan</text>
+  <rect x="564" y="436" width="120" height="28" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="624" y="455" text-anchor="middle" style="fill:#e2e8f0">Direct3D 11/12</text>
+  <rect x="696" y="436" width="120" height="28" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="756" y="455" text-anchor="middle" style="fill:#e2e8f0">OpenGL</text>
+
+  <!-- interaction loops -->
+  <text x="30" y="512" class="h">Взаимодействие</text>
+
+  <rect x="20" y="526" width="470" height="134" rx="12" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="36" y="550" class="h" fill="#1d4ed8">Локально в QML (каждый кадр, без WASM)</text>
+  <text x="36" y="574" class="t">DragHandler / WheelHandler → поворот и масштаб камеры</text>
+  <text x="36" y="596" class="t">hover-подсветка, анимации, смена проекции</text>
+  <text x="36" y="626" class="s">по окончании жеста: dispatch("view.set_rotation", …) —</text>
+  <text x="36" y="642" class="s">только для состояния, «Apply for all» и checkpoint</text>
+
+  <rect x="510" y="526" width="470" height="134" rx="12" fill="#faf5ff" stroke="#a855f7"/>
+  <text x="526" y="550" class="h" fill="#7e22ce">Через WASM (смысловые действия)</text>
+  <text x="526" y="574" class="t">View3D.pick() → instanceIndex →</text>
+  <text x="526" y="594" class="code">dispatch("selection.toggle", {atom: 17})</text>
+  <text x="526" y="618" class="t">стиль, изоповерхность, кадры, подписи</text>
+  <text x="526" y="642" class="s">ответ — новый буфер / ключи state</text>
+</svg>

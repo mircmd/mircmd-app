@@ -1,9 +1,11 @@
+from collections.abc import Buffer
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtGui import QIcon, QStandardItem
 from PySide6.QtWidgets import QApplication
 
 from mir_commander.extensions.extensions_manager import ProgramExtension
+from mir_commander.node_data import NodeData
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
@@ -12,10 +14,11 @@ if TYPE_CHECKING:
 class Item(QStandardItem):
     _id_counter = 0
 
-    def __init__(self, name: str, type: str, data: bytes):
+    def __init__(self, name: str, type: str, data: Buffer | NodeData):
         super().__init__(name)
 
-        self._data = data
+        # The node's data is kept once, in shared memory, for the host and every extension.
+        self._data = data if isinstance(data, NodeData) else NodeData.from_bytes(data)
         self._type = type
         self._actions: list[str] = []
 
@@ -35,8 +38,15 @@ class Item(QStandardItem):
     def get_type(self) -> str:
         return self._type
 
-    def get_data(self) -> bytes:
+    def get_data(self) -> memoryview:
+        """The data, read-only and without a copy: changes made in place by programs are visible through it."""
+        return self._data.view()
+
+    def get_node_data(self) -> NodeData:
         return self._data
+
+    def set_data(self, data: Buffer | NodeData):
+        self._data = data if isinstance(data, NodeData) else NodeData.from_bytes(data)
 
     def get_actions(self) -> list[str]:
         return self._actions

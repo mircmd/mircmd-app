@@ -1,12 +1,28 @@
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget, QTreeWidgetItem, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ContentWidget, check_insert, check_range
+from mir_commander.sdk.ui_dsl.widgets.base import BuildContext, ContentWidget, check_insert, check_range
+from mir_commander.sdk.ui_dsl.widgets.button import Button
+from mir_commander.sdk.ui_dsl.widgets.color_picker import ColorPicker
 
 # The children of a node, each given by its own children: enough to check paths and indices.
 type TreeShape = list[TreeShape]
+
+
+class TreeCell(BaseModel):
+    """A widget in a cell of a node. It lives as long as the node and is changed by patches like any widget."""
+
+    column: int = Field(..., ge=0)
+    item: Button | ColorPicker = Field(..., discriminator="type")
+
+    @model_validator(mode="after")
+    def _check_no_bindings(self) -> Self:
+        if self.item.bind:
+            raise ValueError("a widget in a cell of a tree cannot have bindings")
+        return self
 
 
 class TreeNode(BaseModel):
@@ -14,16 +30,20 @@ class TreeNode(BaseModel):
     children: list["TreeNode"] = Field(default=[])
     expanded: bool = False
     enabled: bool = True
+    widgets: list[TreeCell] = Field(default=[])
 
-    def build(self, parent: QTreeWidgetItem, index: int) -> QTreeWidgetItem:
+    def build(self, parent: QTreeWidgetItem, index: int, tree: QTreeWidget, context: BuildContext) -> QTreeWidgetItem:
         # Short rows leave the remaining cells empty.
         item = QTreeWidgetItem(self.cells)
         parent.insertChild(index, item)
         # The item is already in the widget, which it must be to be expanded.
         item.setExpanded(self.expanded)
         item.setDisabled(not self.enabled)
+        for cell in self.widgets:
+            tree.setItemWidget(item, cell.column, cell.item.build(context, None))
+        item.setData(0, Qt.ItemDataRole.UserRole, [cell.item.id for cell in self.widgets])
         for i, child in enumerate(self.children):
-            child.build(item, i)
+            child.build(item, i, tree, context)
         return item
 
     def max_cells(self) -> int:
@@ -66,6 +86,15 @@ class SetNodes(BaseModel):
 TreeOp = InsertNodes | RemoveNodes | SetNodes
 
 
+def _forget_widgets(item: QTreeWidgetItem, context: BuildContext):
+    """The widgets in the cells of a removed node and its children are not widgets of the view any more."""
+    for id in item.data(0, Qt.ItemDataRole.UserRole) or []:
+        context.widgets.pop(id, None)
+    for i in range(item.childCount()):
+        if (child := item.child(i)) is not None:
+            _forget_widgets(child, context)
+
+
 def _item_shape(item: QTreeWidgetItem) -> TreeShape:
     return [_item_shape(child) for i in range(item.childCount()) if (child := item.child(i)) is not None]
 
@@ -76,6 +105,11 @@ class Tree(ContentWidget[QTreeWidget, TreeOp, TreeShape]):
     type: Literal["tree"]
     headers: list[str] = Field(..., min_length=1)
     headers_visible: bool = False
+    # Widths of the columns in pixels, 0: the column takes the remaining width. Empty: fit to the contents.
+    column_widths: list[int] = Field(default=[])
+    root_decorated: bool = True
+    selectable: bool = True
+    fixed_height: int | None = Field(default=None, gt=0)
 
     def create(self, parent: QWidget | None) -> QTreeWidget:
         widget = QTreeWidget(parent=parent)
@@ -94,6 +128,22 @@ class Tree(ContentWidget[QTreeWidget, TreeOp, TreeShape]):
             widget.setHeaderLabels(self.headers)
         if "headers_visible" in changed:
             widget.header().setVisible(self.headers_visible)
+        if "column_widths" in changed and self.column_widths:
+            header = widget.header()
+            header.setMinimumSectionSize(16)
+            header.setStretchLastSection(False)
+            for column, width in enumerate(self.column_widths):
+                mode = QHeaderView.ResizeMode.Fixed if width else QHeaderView.ResizeMode.Stretch
+                header.setSectionResizeMode(column, mode)
+                if width:
+                    header.resizeSection(column, width)
+        if "root_decorated" in changed:
+            widget.setRootIsDecorated(self.root_decorated)
+        if "selectable" in changed:
+            selection = QAbstractItemView.SelectionMode
+            widget.setSelectionMode(selection.SingleSelection if self.selectable else selection.NoSelection)
+        if "fixed_height" in changed and self.fixed_height is not None:
+            widget.setFixedHeight(self.fixed_height)
 
     def shape(self) -> TreeShape:
         return _item_shape(self.widget.invisibleRootItem())
@@ -134,11 +184,15 @@ class Tree(ContentWidget[QTreeWidget, TreeOp, TreeShape]):
         if isinstance(op, InsertNodes):
             index = parent.childCount() if op.index is None else op.index
             for i, node in enumerate(op.nodes):
-                node.build(parent, index + i)
+                node.build(parent, index + i, self.widget, self.context)
         elif isinstance(op, RemoveNodes):
             for _ in range(op.count):
-                parent.takeChild(op.index)
+                self._remove(parent, op.index)
         elif isinstance(op, SetNodes):
             for i, node in enumerate(op.nodes):
-                parent.takeChild(op.index + i)
-                node.build(parent, op.index + i)
+                self._remove(parent, op.index + i)
+                node.build(parent, op.index + i, self.widget, self.context)
+
+    def _remove(self, parent: QTreeWidgetItem, index: int):
+        if (item := parent.takeChild(index)) is not None:
+            _forget_widgets(item, self.context)

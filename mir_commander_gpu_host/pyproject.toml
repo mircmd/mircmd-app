@@ -3,6 +3,6 @@ requires = ["maturin>=1.8,<2"]
 build-backend = "maturin"
 
 [project]
-name = "mir_commander_file_exporter_host"
+name = "mir_commander_gpu_host"
 version = "0.1.0"
 requires-python = ">=3.13"

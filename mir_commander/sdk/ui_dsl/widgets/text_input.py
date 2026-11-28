@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import Field
 from PySide6.QtWidgets import QLineEdit, QWidget
@@ -16,10 +16,12 @@ class TextInput(ValueWidget[QLineEdit]):
     # Sent on Enter.
     on_submit: str = ""
 
+    value_prop: ClassVar[str | None] = "text"
+
     def create(self, parent: QWidget | None) -> QLineEdit:
         widget = QLineEdit(parent=parent)
         # textEdited, unlike textChanged, is not emitted for text set by the program.
-        widget.textEdited.connect(lambda text: self.emit(self.on_edit, text))
+        widget.textEdited.connect(self.changed)
         widget.returnPressed.connect(lambda: self.emit(self.on_submit, widget.text()))
         return widget
 
@@ -33,3 +35,6 @@ class TextInput(ValueWidget[QLineEdit]):
 
     def read(self) -> str:
         return self.widget.text()
+
+    def value_action(self) -> str:
+        return self.on_edit

@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field
 from PySide6.QtGui import QColor
@@ -22,9 +22,12 @@ class ColorPicker(ValueWidget[ColorButtonWidget]):
 
     on_change: str = ""
 
+    # Several properties hold the color.
+    value_prop: ClassVar[str | None] = None
+
     def create(self, parent: QWidget | None) -> ColorButtonWidget:
         widget = ColorButtonWidget(parent=parent)
-        widget.color_changed.connect(lambda color: self.emit(self.on_change, _color(color)))
+        widget.color_changed.connect(lambda color: self.changed(_color(color)))
         return widget
 
     def apply(self, changed: set[str]) -> None:
@@ -34,6 +37,9 @@ class ColorPicker(ValueWidget[ColorButtonWidget]):
             widget.set_color(QColor(self.r, self.g, self.b, a=self.a))
         if "alpha" in changed:
             widget.set_alpha(self.alpha)
+
+    def remember(self, value: dict[str, Any]):
+        self.r, self.g, self.b, self.a = value["r"], value["g"], value["b"], value["a"]
 
     def read(self) -> dict[str, Any]:
         return _color(self.widget.color)

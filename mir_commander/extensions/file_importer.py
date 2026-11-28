@@ -1,26 +1,13 @@
 import logging
 from pathlib import Path
-from typing import Protocol
 
-import mir_commander_file_importer_host
 from mir_commander.extensions.errors import FileImporterError
 from mir_commander.extensions.extensions_manager import ExtensionsManager
+from mir_commander.extensions.wasm import files as wasm_files
+from mir_commander.extensions.wasm import runtime as wasm_runtime
 from mir_commander.item import Item
 
 logger = logging.getLogger(__name__)
-
-
-class _ImportNode(Protocol):
-    id: int
-    name: str
-    type_id: str
-    data: bytes
-    children: list[int]
-
-
-class _ImportTree(Protocol):
-    root: int
-    nodes: list[_ImportNode]
 
 
 class FileImporter:
@@ -30,40 +17,20 @@ class FileImporter:
     def import_file(self, file_path: Path) -> Item:
         for extension in self._extensions_manager.get_file_importers():
             try:
-                tree = mir_commander_file_importer_host.load(str(extension.wasm_path), str(file_path))
-            except RuntimeError as error:
+                root, nodes = wasm_files.import_file(extension.wasm_path, file_path)
+            except wasm_files.NotMine:
+                continue
+            except (wasm_runtime.ExtensionError, OSError) as error:
                 logger.error("Failed to import file %s: %s", file_path, error)
                 continue
-            except AttributeError as error:
-                raise FileImporterError(str(error))
-            return _item_from_import_tree(tree)
+            return _item_from_imported(root, nodes)
 
         raise FileImporterError("No file importers found")
 
 
-def _index_import_nodes(nodes: list[_ImportNode]) -> dict[int, _ImportNode]:
-    index: dict[int, _ImportNode] = {}
-    for node in nodes:
-        if node.id in index:
-            raise FileImporterError(f"Duplicate node id {node.id}")
-        index[node.id] = node
-    return index
-
-
-def _item_from_import_id(node_id: int, index: dict[int, _ImportNode], seen: set[int]) -> Item:
-    if node_id in seen:
-        raise FileImporterError(f"Cycle at node {node_id}")
-
-    source = index.get(node_id)
-    if source is None:
-        raise FileImporterError(f"Missing node {node_id}")
-
-    seen.add(node_id)
-    item = Item(name=source.name, type=source.type_id, data=bytes(source.data))
-    for child_id in source.children:
-        item.appendRow(_item_from_import_id(child_id, index, seen))
+def _item_from_imported(index: int, nodes: list[wasm_files.ImportedNode]) -> Item:
+    node = nodes[index]
+    item = Item(name=node.name, type=node.type_id, data=node.data)  # the data stays in its shared memory
+    for child in node.children:
+        item.appendRow(_item_from_imported(child, nodes))
     return item
-
-
-def _item_from_import_tree(tree: _ImportTree) -> Item:
-    return _item_from_import_id(tree.root, _index_import_nodes(tree.nodes), set())

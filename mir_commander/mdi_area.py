@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMdiArea, QMdiSubWindow, QMessageBox
 
 from mir_commander.docks.program_control_panel import ProgramControlPanelDock
 from mir_commander.errors import ProgramError
-from mir_commander.sdk.base_program import MessageChannel, NodeChangedAction
+from mir_commander.sdk.base_program import MessageChannel
 from mir_commander.sdk.widgets import MdiSubWindowBody, MdiSubWindowTitleBar, ResizableContainer
 
 if TYPE_CHECKING:
@@ -106,7 +106,7 @@ class _MdiProgramWindow(QMdiSubWindow):
         self._custom_title_bar.update_state(new_state)
 
         if self.program_control_panel_dock is not None and new_state == Qt.WindowState.WindowActive:
-            self.program_control_panel_dock.control_panel.update_event(self.program.get_state())
+            self.program_control_panel_dock.control_panel.program_activated(self.program)
 
     @property
     def id(self) -> int:
@@ -177,16 +177,16 @@ class MdiArea(QMdiArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
-    def _node_changed_handler(self, node_id: int, window_id: int, action: NodeChangedAction):
+    def _node_changed_handler(self, node_id: int, window_id: int, details: dict[str, Any] | None):
         for window in self.subWindowList():
             if window.id != window_id:
-                window.program.node_changed_event(node_id, action)
+                window.program.node_changed_event(node_id, details)
 
     def _update_control_panel_handler(self, window: _MdiProgramWindow):
         w = self.currentSubWindow()
         # TODO: why do we need to check if w is not None and w.id == window.id?
         if window.program_control_panel_dock is not None and w is not None and w.id == window.id:
-            window.program_control_panel_dock.control_panel.update_event(window.program.get_state())
+            window.program_control_panel_dock.control_panel.program_activated(window.program)
 
     def _update_window_title_handler(self, title: str):
         w = self.currentSubWindow()
@@ -217,7 +217,7 @@ class MdiArea(QMdiArea):
             )
             self.addSubWindow(window)
             window.program.node_changed_signal.connect(
-                lambda node_id, action: self._node_changed_handler(node_id, window.id, action)
+                lambda node_id, details: self._node_changed_handler(node_id, window.id, details)
             )
             window.program.send_message_signal.connect(self.program_send_message_signal.emit)
             window.program.update_control_panel_signal.connect(lambda: self._update_control_panel_handler(window))

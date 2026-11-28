@@ -209,6 +209,12 @@ class Visualizer(OpenGLWidget):
         except (ValueError, IndexError) as e:
             logger.error("Failed to add new atom: %s", e)
 
+    def set_molecule_atomic_coordinates(self, tree_item_id: int, data: AtomicCoordinates):
+        try:
+            self._get_molecule(tree_item_id).set_atomic_coordinates(data)
+        except ValueError as e:
+            logger.error("Failed to update atomic coordinates: %s", e)
+
     def update_atomic_number(self, tree_item_id: int, atom_index: int):
         try:
             molecule = self._get_molecule(tree_item_id)

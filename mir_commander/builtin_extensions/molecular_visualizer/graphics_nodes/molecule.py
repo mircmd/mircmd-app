@@ -67,6 +67,10 @@ class Molecule(Node):
             np.sum(self._atomic_coordinates.z) / len(self._atomic_coordinates.z),
         )
 
+    def set_atomic_coordinates(self, atomic_coordinates: AtomicCoordinates):
+        """Replaces the data read by the incremental update methods."""
+        self._atomic_coordinates = atomic_coordinates
+
     @property
     def tree_item_id(self) -> int:
         return self._tree_item_id

@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .t { fill: #334155; }
+      .s { font-size: 11.5px; fill: #64748b; }
+      .lbl { font-size: 11.5px; fill: #475569; }
+      .ln { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+      .lnd { stroke: #475569; stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#arr); }
+    </style>
+  </defs>
+  <rect width="1000" height="700" fill="#ffffff"/>
+  <text x="30" y="40" class="title">Программа = QML + WASM: общая архитектура</text>
+  <text x="30" y="62" class="s">Хост знает только manifest, SDK-модуль и WIT-контракт. Расширение видит только QML из allowlist и WIT-импорты.</text>
+
+  <!-- Host process -->
+  <rect x="20" y="85" width="600" height="595" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+  <text x="38" y="110" class="h" fill="#1d4ed8">Процесс приложения (хост: PySide6 6.12, Qt Widgets)</text>
+
+  <!-- Qt Widgets shell -->
+  <rect x="40" y="125" width="560" height="78" rx="10" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="56" y="147" class="h">Qt Widgets: главное окно</text>
+  <rect x="56" y="158" width="250" height="32" rx="6" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="68" y="179" class="t">QMdiSubWindow → QQuickWidget</text>
+  <rect x="318" y="158" width="268" height="32" rx="6" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="328" y="179" class="t">ControlPanelDock → QQuickWidget</text>
+
+  <!-- Restricted engine (policy as border) -->
+  <rect x="40" y="218" width="560" height="208" rx="10" fill="#ffffff" stroke="#ef4444" stroke-width="1.6" stroke-dasharray="7 4"/>
+  <text x="56" y="241" class="h">Restricted QQmlEngine (один на расширение)</text>
+  <text x="56" y="260" class="s" style="fill:#b91c1c">import allowlist · пути импорта · NAM без сети · JS watchdog · проверка QML при установке</text>
+
+  <rect x="56" y="274" width="196" height="138" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-dasharray="5 3"/>
+  <text x="68" y="296" class="h" fill="#047857">QML расширения</text>
+  <text x="68" y="318" class="t">Window.qml</text>
+  <text x="68" y="338" class="t">*Block.qml (панель)</text>
+  <text x="68" y="358" class="t">components/*.qml</text>
+  <text x="68" y="384" class="s">QtQuick · Controls · Layouts</text>
+  <text x="68" y="400" class="s">QtQuick3D</text>
+
+  <rect x="274" y="274" width="310" height="138" rx="8" fill="#eef2ff" stroke="#6366f1"/>
+  <text x="288" y="296" class="h" fill="#4338ca">SDK: MirCommander.Program</text>
+  <text x="288" y="318" class="t">program.state (QVariantMap)</text>
+  <text x="288" y="338" class="t">program.models · RecordTable</text>
+  <text x="288" y="358" class="t">ProgramContext · Buffer* (Quick3D)</text>
+  <text x="288" y="378" class="t">program.dispatch(action, payload)</text>
+  <text x="288" y="398" class="t">Theme · Dialogs · Shortcuts</text>
+
+  <path d="M252,343 L272,343" class="ln"/>
+
+  <!-- Program manager -->
+  <rect x="40" y="450" width="270" height="214" rx="10" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="56" y="473" class="h">Program Manager</text>
+  <text x="56" y="496" class="t">чтение manifest.yaml</text>
+  <text x="56" y="516" class="t">supported_node_types → меню</text>
+  <text x="56" y="536" class="t">проверка QML и WIT-импортов</text>
+  <text x="56" y="556" class="t">создание окна и панели</text>
+  <text x="56" y="576" class="t">«Apply for all» = рассылка</text>
+  <text x="56" y="596" class="t">действия всем экземплярам</text>
+  <text x="56" y="628" class="s">заменяет ручную регистрацию</text>
+  <text x="56" y="644" class="s">в ExtensionsManager</text>
+
+  <!-- Bridge -->
+  <rect x="330" y="450" width="270" height="118" rx="10" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="346" y="473" class="h">Program Bridge (на окно)</text>
+  <text x="346" y="496" class="t">очередь вызовов экземпляра</text>
+  <text x="346" y="516" class="t">атомарное применение пакетов</text>
+  <text x="346" y="536" class="t">coalescing промежуточных</text>
+  <text x="346" y="556" class="t">busy / error / placeholder</text>
+
+  <!-- Broker -->
+  <rect x="330" y="582" width="270" height="82" rx="10" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="346" y="605" class="h">Capability Broker</text>
+  <text x="346" y="627" class="t">project.read/write · notify · title</text>
+  <text x="346" y="647" class="t">dialogs · проверка прав manifest</text>
+
+  <!-- SDK <-> Bridge -->
+  <path d="M440,414 L440,448" class="ln"/>
+  <text x="380" y="438" class="lbl">dispatch</text>
+  <path d="M540,448 L540,414" class="lnd"/>
+  <text x="546" y="438" class="lbl">пакет</text>
+
+  <!-- WASM runtime -->
+  <rect x="700" y="85" width="280" height="595" rx="14" fill="#faf5ff" stroke="#a855f7" stroke-width="1.6"/>
+  <text x="716" y="110" class="h" fill="#7e22ce">WASM Runtime (PyO3 + Wasmtime)</text>
+  <text x="716" y="128" class="s">рабочий поток, отдельный Store на окно</text>
+
+  <rect x="716" y="142" width="248" height="94" rx="8" fill="#ffffff" stroke="#c084fc"/>
+  <text x="730" y="164" class="h">Лимиты</text>
+  <text x="730" y="186" class="t">memory/tables (ResourceLimiter)</text>
+  <text x="730" y="206" class="t">epoch interruption + deadline</text>
+  <text x="730" y="226" class="t">WASI без ФС, сети, env</text>
+
+  <rect x="716" y="250" width="248" height="176" rx="8" fill="#ffffff" stroke="#c084fc"/>
+  <text x="730" y="273" class="h">Состояние и логика</text>
+  <text x="730" y="296" class="t">прикладное состояние</text>
+  <text x="730" y="316" class="t">валидация, правила</text>
+  <text x="730" y="336" class="t">связи, marching cubes,</text>
+  <text x="730" y="356" class="t">инстансы, преобразования</text>
+  <text x="730" y="376" class="t">декодирование postcard</text>
+  <text x="730" y="408" class="s">нет Qt, Python, указателей хоста</text>
+
+  <rect x="716" y="450" width="248" height="214" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-dasharray="5 3"/>
+  <text x="730" y="473" class="h" fill="#047857">extension.wasm</text>
+  <text x="730" y="491" class="s">world program-extension</text>
+  <text x="730" y="516" class="t">export program:</text>
+  <text x="744" y="536" class="t">init · dispatch · node-changed</text>
+  <text x="744" y="556" class="t">get-config · checkpoint</text>
+  <text x="730" y="584" class="t">import ui-state:</text>
+  <text x="744" y="604" class="t">set · model-* · buffer-*</text>
+  <text x="730" y="632" class="t">import host:</text>
+  <text x="744" y="652" class="t">capabilities</text>
+
+  <!-- channel arrows -->
+  <path d="M602,500 L714,500" class="ln"/>
+  <text x="612" y="492" class="lbl">export calls</text>
+  <path d="M714,548 L602,548" class="lnd"/>
+  <text x="620" y="540" class="lbl">ui-state</text>
+  <path d="M714,630 L602,630" class="lnd"/>
+  <text x="614" y="622" class="lbl">host imports</text>
+</svg>

@@ -75,6 +75,7 @@ ColorButton {
     min-width: 14px;
     max-height: 14px;
     min-height: 14px;
+    border-radius: 3px;
 }
 
 ColorButton:enabled {

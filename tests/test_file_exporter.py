@@ -1,15 +1,18 @@
 import json
 import os
 import shutil
-import struct
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-import mir_commander_file_exporter_host
+from mir_commander.builtin_extensions.utils.data_structures.atomic_coordinates import (
+    AtomicCoordinates,
+    atomic_coordinates_to_bytes,
+)
 from mir_commander.docks.project_dock.config import TreeConfig
 from mir_commander.docks.project_dock.tree_view import TreeView
 from mir_commander.export_item_dialog import ExportFileDialog
@@ -18,7 +21,10 @@ from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.extensions_manager import ExtensionsManager, FileExporterExtension
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.manifest import ExtensionManifest
+from mir_commander.extensions.wasm import files as wasm_files
+from mir_commander.extensions.wasm import runtime as wasm_runtime
 from mir_commander.item import Item
+from mir_commander.node_data import NodeData
 from mir_commander.schema_settings_widget import SchemaSettingsWidget
 
 NODE_TYPE = "mircmd:chemistry:atomic_coordinates"
@@ -26,10 +32,10 @@ EXTENSIONS_REPO = Path(__file__).resolve().parents[2] / "mircmd-extensions/mircm
 WASM = Path(
     os.environ.get(
         "MIRCMD_XYZ_EXPORTER_WASM",
-        EXTENSIONS_REPO / "files-exporter/target/wasm32-wasip2/release/files_exporter_extension.wasm",
+        EXTENSIONS_REPO / "files-exporter/target/wasm32-unknown-unknown/release/files_exporter_extension.wasm",
     )
 )
-WIT = EXTENSIONS_REPO / "files-exporter/wit/file-exporter.wit"
+IMPORTER_WASM = EXTENSIONS_REPO / "files-importer/target/wasm32-unknown-unknown/release/files_importer_extension.wasm"
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -62,7 +68,9 @@ def extension(extension_id="test", formats=None):
             "description": "Test",
         },
     )
-    return FileExporterExtension(manifest=manifest, enabled=True, wasm_path=WASM, formats=formats or [export_format()])
+    return FileExporterExtension(
+        path=Path(), manifest=manifest, enabled=True, wasm_path=WASM, formats=formats or [export_format()]
+    )
 
 
 def exporter_for(*extensions):
@@ -79,16 +87,8 @@ def qapp():
 def item(qapp, monkeypatch):
     monkeypatch.setattr(qapp, "icons", SimpleNamespace(get_icon_path=lambda _: None), raising=False)
     monkeypatch.setattr(qapp, "program", SimpleNamespace(get_supported_programs=lambda _: []), raising=False)
-    # Postcard: Vec<i32> (zigzag), then three Vec<f64> in importer field order.
-    data = (
-        bytes([1, 16, 1])
-        + struct.pack("<d", 1.25)
-        + bytes([1])
-        + struct.pack("<d", -2.5)
-        + bytes([1])
-        + struct.pack("<d", 0.0)
-    )
-    return Item("Coordinates", NODE_TYPE, data)
+    oxygen = AtomicCoordinates(np.array([8]), np.array([1.25]), np.array([-2.5]), np.array([0.0]))
+    return Item("Coordinates", NODE_TYPE, atomic_coordinates_to_bytes(oxygen))
 
 
 def test_filters_by_each_format_and_enabled_state():
@@ -106,23 +106,23 @@ def test_filters_by_each_format_and_enabled_state():
 
 def test_validates_settings_before_calling_wasm(item, tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(mir_commander_file_exporter_host, "dump", lambda *args: calls.append(args))
+    monkeypatch.setattr(wasm_files, "export", lambda *args: calls.append(args))
     exporter = exporter_for(extension())
     with pytest.raises(FileExporterError, match="precision"):
         exporter.export_file(item, "test", "xyz", tmp_path / "out.xyz", {"precision": 17})
     assert not calls
     exporter.export_file(item, "test", "xyz", tmp_path / "out.xyz", {"title": "Вода"})
-    assert calls[0][1] == item.get_data()
+    assert calls[0][1] is item.get_node_data()  # the node's shared memory itself, no copy
     assert calls[0][2] == "xyz"
     assert json.loads(calls[0][3]) == {"title": "Вода"}
-    assert calls[0][4] == str(tmp_path / "out.xyz")
+    assert calls[0][4] == tmp_path / "out.xyz"
 
 
 def test_wraps_wasm_errors(item, tmp_path, monkeypatch):
     def fail(*args):
-        raise RuntimeError("Cannot write output")
+        raise wasm_runtime.ExtensionError("Cannot write output")
 
-    monkeypatch.setattr(mir_commander_file_exporter_host, "dump", fail)
+    monkeypatch.setattr(wasm_files, "export", fail)
     with pytest.raises(FileExporterError, match="Cannot write"):
         exporter_for(extension()).export_file(item, "test", "xyz", tmp_path / "out.xyz", {})
 
@@ -223,18 +223,16 @@ def test_loader_rejects_missing_wasm_and_duplicate_formats(tmp_path, monkeypatch
     with pytest.raises(ExtensionsManagerError, match="WASM file not found"):
         manager._load_file_exporter_extension(manifest, tmp_path)
     (tmp_path / "extension.wasm").touch()
-    fmt = SimpleNamespace(
-        id="xyz", name="XYZ", extensions=["xyz"], supported_node_types=[NODE_TYPE], settings_schema=None
-    )
-    monkeypatch.setattr(mir_commander_file_exporter_host, "formats", lambda _: [fmt, fmt])
+    fmt = {
+        "id": "xyz",
+        "name": "XYZ",
+        "extensions": ["xyz"],
+        "supported_node_types": [NODE_TYPE],
+        "settings_schema": None,
+    }
+    monkeypatch.setattr(wasm_files, "formats", lambda _: [fmt, fmt])
     with pytest.raises(ExtensionsManagerError, match="unique IDs"):
         manager._load_file_exporter_extension(manifest, tmp_path)
-
-
-@pytest.mark.skipif(not WIT.is_file(), reason="Chemistry extensions checkout is required")
-def test_host_and_guest_wit_contracts_match():
-    host_wit = Path(__file__).resolve().parents[1] / "mir_commander_file_exporter_host/wit/file-exporter.wit"
-    assert host_wit.read_text() == WIT.read_text()
 
 
 @pytest.mark.skipif(not WASM.is_file(), reason="Build the XYZ WASM component before integration tests")
@@ -258,40 +256,34 @@ def test_real_wasm_loading_and_dialog_export(item, tmp_path):
     assert target.read_text().splitlines()[2].split() == ["O", "1.250", "-2.500", "0.000"]
 
 
-@pytest.mark.skipif(not WASM.is_file(), reason="Build the XYZ WASM component before integration tests")
+@pytest.mark.skipif(not WASM.is_file(), reason="Build the XYZ WASM module before integration tests")
 def test_real_wasm_rejects_invalid_data_without_overwriting(item, tmp_path):
     target = tmp_path / "original.xyz"
     target.write_text("original")
     for data, fmt, settings in [
-        (b"broken", "xyz", "{}"),
-        (item.get_data(), "unex", "{}"),
-        (item.get_data(), "xyz", '{"precision":17}'),
+        (NodeData.from_bytes(b"broken data, not a layout"), "xyz", "{}"),
+        (item.get_node_data(), "unex", "{}"),
+        (item.get_node_data(), "xyz", '{"precision":17}'),
     ]:
-        with pytest.raises(RuntimeError):
-            mir_commander_file_exporter_host.dump(str(WASM), data, fmt, settings, str(target))
+        with pytest.raises(wasm_runtime.ExtensionError):
+            wasm_files.export(WASM, data, fmt, settings, target)
         assert target.read_text() == "original"
-    with pytest.raises(RuntimeError):
-        mir_commander_file_exporter_host.dump(
-            str(WASM), item.get_data(), "xyz", "{}", str(tmp_path / "missing/out.xyz")
-        )
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["original.xyz"]  # no temporary files left
+    with pytest.raises(OSError):
+        wasm_files.export(WASM, item.get_node_data(), "xyz", "{}", tmp_path / "missing/out.xyz")
 
 
-@pytest.mark.skipif(not WASM.is_file(), reason="Build the XYZ WASM component before integration tests")
+@pytest.mark.skipif(not (WASM.is_file() and IMPORTER_WASM.is_file()), reason="Build the importer and exporter")
 def test_wasm_xyz_round_trip(tmp_path):
-    import mir_commander_file_importer_host
-
-    importer_wasm = EXTENSIONS_REPO / "files-importer/target/wasm32-wasip2/release/files_importer_extension.wasm"
-    if not importer_wasm.is_file():
-        pytest.skip("Build the file importer component before the round-trip test")
     source = tmp_path / "source.xyz"
     source.write_text("3\nWater\nO 0 0 0\nH 0.7586 0 0.5043\nH -0.7586 0 0.5043\n")
-    tree = mir_commander_file_importer_host.load(str(importer_wasm), str(source))
-    original = next(node for node in tree.nodes if node.type_id == NODE_TYPE)
+    _, nodes = wasm_files.import_file(IMPORTER_WASM, source)
+    original = next(node for node in nodes if node.type_id == NODE_TYPE)
     target = tmp_path / "exported.xyz"
-    mir_commander_file_exporter_host.dump(str(WASM), original.data, "xyz", '{"title":"Water"}', str(target))
-    restored = mir_commander_file_importer_host.load(str(importer_wasm), str(target))
-    result = next(node for node in restored.nodes if node.type_id == NODE_TYPE)
-    assert result.data == original.data
+    wasm_files.export(WASM, original.data, "xyz", '{"title":"Water"}', target)
+    _, restored = wasm_files.import_file(IMPORTER_WASM, target)
+    result = next(node for node in restored if node.type_id == NODE_TYPE)
+    assert bytes(result.data.view()) == bytes(original.data.view())
 
 
 def test_switching_formats_with_empty_path(item):

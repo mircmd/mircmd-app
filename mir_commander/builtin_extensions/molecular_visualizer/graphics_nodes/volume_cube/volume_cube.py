@@ -12,8 +12,8 @@ from mir_commander.builtin_extensions.molecular_visualizer.graphics.utils import
 from mir_commander.builtin_extensions.molecular_visualizer.graphics_nodes.volume_cube.isosurface_group import (
     IsosurfaceGroup,
 )
+from mir_commander.builtin_extensions.utils.chemistry import BOHR2ANGSTROM
 from mir_commander.builtin_extensions.utils.data_structures.volume_cube import VolumeCube as VolumeCubeDataStructure
-from mir_commander.core.chemistry import BOHR2ANGSTROM
 
 
 class VolumeCube(Node):

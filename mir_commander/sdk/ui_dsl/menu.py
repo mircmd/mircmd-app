@@ -1,0 +1,78 @@
+"""Context menus described by extensions: JSON from the extension, a QMenu of the host.
+
+The items are actions, separators and submenus. An action sends "<id>:<on_trigger>" like the events of widgets.
+Its shortcut works while the focus is in the given widget, whether or not the menu is open.
+"""
+
+from collections.abc import Callable, Iterator
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, Field, TypeAdapter
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QMenu, QWidget
+
+
+class MenuAction(BaseModel):
+    type: Literal["action"]
+    id: str = Field(..., min_length=1)
+    text: str = Field(..., min_length=1)
+    shortcut: str = ""
+    status_tip: str = ""
+    enabled: bool = True
+    on_trigger: str = "trigger"
+
+
+class MenuSeparator(BaseModel):
+    type: Literal["separator"]
+
+
+class Submenu(BaseModel):
+    type: Literal["menu"]
+    text: str = Field(..., min_length=1)
+    items: list["MenuItem"]
+
+
+MenuItem = Annotated[MenuAction | MenuSeparator | Submenu, Field(discriminator="type")]
+_MENU = TypeAdapter(list[MenuItem])
+
+
+def _actions(items: list[Any]) -> Iterator[MenuAction]:
+    for item in items:
+        if isinstance(item, MenuAction):
+            yield item
+        elif isinstance(item, Submenu):
+            yield from _actions(item.items)
+
+
+def build_menu(description: Any, emit: Callable[[str, dict[str, Any]], None], shortcuts_widget: QWidget) -> QMenu:
+    """description: the items, parsed JSON. Raises ValueError if they are invalid."""
+    items = _MENU.validate_python(description)
+    ids = [action.id for action in _actions(items)]
+    if duplicates := {id for id in ids if ids.count(id) > 1}:
+        raise ValueError(f"ids {', '.join(sorted(duplicates))} are used more than once")
+    menu = QMenu(shortcuts_widget)
+    _fill(menu, items, emit, shortcuts_widget)
+    return menu
+
+
+def _fill(menu: QMenu, items: list[Any], emit: Callable[[str, dict[str, Any]], None], shortcuts_widget: QWidget):
+    for item in items:
+        if isinstance(item, MenuSeparator):
+            menu.addSeparator()
+        elif isinstance(item, Submenu):
+            _fill(menu.addMenu(item.text), item.items, emit, shortcuts_widget)
+        else:
+            menu.addAction(_action(item, emit, shortcuts_widget))
+
+
+def _action(item: MenuAction, emit: Callable[[str, dict[str, Any]], None], shortcuts_widget: QWidget) -> QAction:
+    action = QAction(item.text, shortcuts_widget)
+    action.setEnabled(item.enabled)
+    action.setStatusTip(item.status_tip)
+    action.triggered.connect(lambda: emit(f"{item.id}:{item.on_trigger}", {}))
+    if item.shortcut:
+        action.setShortcut(QKeySequence(item.shortcut))
+        action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcuts_widget.addAction(action)
+    return action

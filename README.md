@@ -19,7 +19,7 @@ format, settings and output file.
 The chemistry repository's `files-exporter` component exports
 `mircmd:chemistry:atomic_coordinates` to XYZ. Build and install it with
 `make install` in that directory, then restart the application. See the
-[host and protocol documentation](mir_commander_file_exporter_host/README.md)
+[protocol documentation](docs/wasm-extensions/README.md)
 for the interface, form rendering and integration tests.
 
 ### Linux/Mac

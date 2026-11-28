@@ -9,9 +9,6 @@ if TYPE_CHECKING:
     from mir_commander.application import Application
 
 
-class NodeChangedAction: ...
-
-
 class MessageChannel(Enum):
     CONSOLE = "console"
     STATUS = "status"
@@ -19,7 +16,8 @@ class MessageChannel(Enum):
 
 class BaseProgram(QObject):
     send_message_signal = Signal(MessageChannel, str)
-    node_changed_signal = Signal(int, NodeChangedAction)
+    # Node id and change details: a JSON object defined by the program that changed the node, or None.
+    node_changed_signal = Signal(int, object)
     update_control_panel_signal = Signal()
     update_window_title_signal = Signal(str)
 
@@ -51,7 +49,7 @@ class BaseProgram(QObject):
     def get_state(self) -> bytes:
         raise NotImplementedError
 
-    def node_changed_event(self, node_id: int, action: NodeChangedAction) -> None:
+    def node_changed_event(self, node_id: int, details: dict[str, Any] | None) -> None:
         raise NotImplementedError
 
     def action_event(self, action: str, data: dict[str, Any], instance_index: int) -> None:
@@ -69,3 +67,7 @@ class BaseControlPanel(QObject):
 
     def update_event(self, program_state: bytes) -> None:
         raise NotImplementedError
+
+    def program_activated(self, program: BaseProgram) -> None:
+        """Called when a window of the program becomes active."""
+        self.update_event(program.get_state())

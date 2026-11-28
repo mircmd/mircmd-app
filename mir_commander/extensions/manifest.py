@@ -12,6 +12,8 @@ class Metadata(BaseModel):
 
 
 class ExtensionProtocol(str, Enum):
+    # Core WASM modules with node data in shared memory, mapped read-only into the module:
+    # importers, exporters and programs that draw their window; GPU programs are components (see extensions/wasm).
     V1 = "v1"
 
 

@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 from PySide6.QtWidgets import QSpinBox, QWidget
@@ -21,7 +21,7 @@ class NumberInputInt(ValueWidget[QSpinBox]):
         widget = QSpinBox(parent=parent)
         # Report the value when editing is finished, not on every typed digit.
         widget.setKeyboardTracking(False)
-        widget.valueChanged.connect(lambda value: self.emit(self.on_change, value))
+        widget.valueChanged.connect(self.changed)
         return widget
 
     def apply(self, changed: set[str]) -> None:
@@ -41,3 +41,6 @@ class NumberInputInt(ValueWidget[QSpinBox]):
 
     def read(self) -> int:
         return self.widget.value()
+
+    def follow(self, value: Any):
+        super().follow(round(value))

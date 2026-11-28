@@ -1,0 +1,37 @@
+[package]
+name = "mir_commander_gpu_host"
+version = "0.1.0"
+edition = "2024"
+
+# Runs WASM program components that draw through wasi:webgpu (protocol v4, surface "gpu"):
+# wasmtime + wasi-webgpu-wasmtime + wgpu-core, presenting into the native view of a Qt widget.
+[lib]
+name = "mir_commander_gpu_host"
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+pyo3 = { version = "0.29.2", features = ["anyhow", "extension-module"] }
+raw-window-handle = "0.6"
+tokio = { version = "1", features = ["rt", "macros"] }
+wasi-webgpu-wasmtime = "0.2.0"
+wasmtime = { version = "47", features = ["component-model", "component-model-async", "async", "cache"] }
+wasmtime-wasi = "47"
+wgpu-core = "29"
+wgpu-types = "29"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+wgpu-core = { version = "29", features = ["metal", "wgsl"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu-core = { version = "29", features = ["vulkan", "wgsl"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu-core = { version = "29", features = ["dx12", "wgsl"] }
+
+[build-dependencies]
+pyo3-build-config = "0.29.2"
+
+[profile.release]
+opt-level = 3

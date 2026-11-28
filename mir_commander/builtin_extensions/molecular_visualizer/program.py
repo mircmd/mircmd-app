@@ -16,21 +16,12 @@ from mir_commander.builtin_extensions.molecular_visualizer.state import (
 from mir_commander.builtin_extensions.molecular_visualizer.utils import save_image
 from mir_commander.builtin_extensions.molecular_visualizer.visualizer import Visualizer
 from mir_commander.builtin_extensions.utils.data_structures.atomic_coordinates import (
-    AddAtomAction,
     AtomicCoordinates,
-    NewPositionAction,
-    NewSymbolAction,
-    RemoveAtomsAction,
-    SwapAtomsIndicesAction,
     bytes_to_atomic_coordinates,
 )
 from mir_commander.builtin_extensions.utils.data_structures.volume_cube import bytes_to_volume_cube
 from mir_commander.errors import ProgramError
-from mir_commander.sdk.base_program import (
-    BaseProgram,
-    MessageChannel,
-    NodeChangedAction,
-)
+from mir_commander.sdk.base_program import BaseProgram, MessageChannel
 from mir_commander.utils import sanitize_filename
 
 logger = logging.getLogger(__name__)
@@ -294,25 +285,32 @@ class MolecularVisualizerProgram(BaseProgram):
         else:
             logger.error("Unknown key: %s", action)
 
-    def node_changed_event(self, node_id: int, action: NodeChangedAction):
+    def node_changed_event(self, node_id: int, details: dict[str, Any] | None):
         try:
             node_type = self._get_node(node_id).get_type()
         except ValueError:
             return
 
         if node_type == "mircmd:chemistry:atomic_coordinates":
-            if isinstance(action, AddAtomAction):
+            # Another program has changed the node data; read the new coordinates.
+            data = bytes_to_atomic_coordinates(self._get_node(node_id).get_data())
+            self.visualizer.set_molecule_atomic_coordinates(node_id, data)
+            self._apply_atomic_coordinates_change(node_id, details)
+
+    def _apply_atomic_coordinates_change(self, node_id: int, details: dict[str, Any] | None):
+        # Details of the changes made by the Cartesian Editor.
+        match details or {}:
+            case {"action": "new_symbol", "index": int(index)}:
+                self.visualizer.update_atomic_number(node_id, index)
+            case {"action": "new_position", "index": int(index)}:
+                self.visualizer.update_atom_position(node_id, index)
+            case {"action": "remove_atoms", "indices": list(indices)}:
+                self.visualizer.remove_atoms(node_id, indices)
+            case {"action": "swap_atoms_indices", "index_1": int(index_1), "index_2": int(index_2)}:
+                self.visualizer.swap_atoms_indices(node_id, index_1, index_2)
+            case _:
+                # Atoms were added, or the change is not known: rebuild the molecule.
                 self.visualizer.build_molecule(node_id)
-            elif isinstance(action, NewSymbolAction):
-                self.visualizer.update_atomic_number(node_id, action.index)
-            elif isinstance(action, NewPositionAction):
-                self.visualizer.update_atom_position(node_id, action.index)
-            elif isinstance(action, RemoveAtomsAction):
-                self.visualizer.remove_atoms(node_id, action.indices)
-            elif isinstance(action, SwapAtomsIndicesAction):
-                self.visualizer.swap_atoms_indices(node_id, action.index_1, action.index_2)
-            else:
-                logger.warning("Unknown action: %s", action)
 
     def get_widget(self) -> QWidget:
         return self.visualizer

@@ -9,6 +9,8 @@ from referencing.exceptions import Unresolvable
 from mir_commander.extensions.errors import FileExporterError
 from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.extensions_manager import ExtensionsManager, FileExporterExtension
+from mir_commander.extensions.wasm import files as wasm_files
+from mir_commander.extensions.wasm import runtime as wasm_runtime
 from mir_commander.item import Item
 
 
@@ -53,11 +55,7 @@ class FileExporter:
         extension, fmt = self.get_format(item.get_type(), extension_id, format_id)
         self.validate_settings(fmt, params)
         try:
-            import mir_commander_file_exporter_host
-
             settings = json.dumps(params, ensure_ascii=False, allow_nan=False)
-            mir_commander_file_exporter_host.dump(
-                str(extension.wasm_path), item.get_data(), fmt.id, settings, str(file_path.absolute())
-            )
-        except (ImportError, RuntimeError, AttributeError, OSError, ValueError) as error:
+            wasm_files.export(extension.wasm_path, item.get_node_data(), fmt.id, settings, file_path.absolute())
+        except (wasm_runtime.ExtensionError, OSError, ValueError) as error:
             raise FileExporterError(str(error)) from error

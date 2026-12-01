@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from mir_commander.extensions.extensions_manager import ExtensionsManager
+from mir_commander.extensions.process import process as process_module
 from mir_commander.extensions.process.control_panel import ProcessControlPanel
 from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage, ProgramProcess
 from mir_commander.item import Item
@@ -189,6 +190,66 @@ def test_dialog_image_title_and_keys(package, tmp_path):
     event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.ShiftModifier, "A")
     window.view.keyPressEvent(event)
     assert window.wait_message("key A KeyA ['shift']")
+
+
+def test_an_image_that_cannot_be_written_is_an_error(package, tmp_path):
+    window = Window(node(), package, image=str(tmp_path / "missing" / "image.png"))
+    window.act("save")
+    assert window.wait_message("saved None failed")  # the program tells the user, the host only logs it
+
+
+def test_waiting_for_the_answer_of_the_user_is_not_a_hang(package, tmp_path, monkeypatch):
+    """While the host asks whether to overwrite the image, the program waits for the host, not the other way round."""
+    monkeypatch.setattr(process_module, "BUSY_AFTER_MS", 200)
+    image = tmp_path / "image.png"
+    image.write_bytes(b"old")
+    window = Window(node(), package, image=str(image))
+    window.act("save")
+    assert pump(lambda: any(b.isVisible() for b in window.view.findChildren(QMessageBox)))
+    window.view.request_render()  # the program answers it only after the host has answered the program
+    assert not pump(lambda: window.view.busy, 1.0)
+    next(b for b in window.view.findChildren(QMessageBox) if b.isVisible()).button(
+        QMessageBox.StandardButton.No
+    ).click()
+    assert window.wait_message("saved False")
+
+
+def test_wheel_pixels_are_physical_like_the_coordinates(package):
+    window = Window(node(), package)
+    assert window.view.frame is not None
+    w, h, _, offset = window.view.frame
+    window.view.frame = (w, h, 2.0, offset)  # a frame drawn for two physical pixels per logical one
+    no_button, no_modifier = Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier
+    position, pixels, angle = QPointF(10, 10), QPoint(3, 4), QPoint(0, 120)
+    event = QWheelEvent(position, position, pixels, angle, no_button, no_modifier, Qt.ScrollPhase.NoScrollPhase, False)
+    window.view.wheelEvent(event)
+    assert window.wait_message("wheel 6 8")
+
+
+@pytest.mark.parametrize(
+    "hello, reason",
+    [("protocol2", "speaks protocol 2, Mir Commander speaks 1"), ("late", "sent log before hello")],
+)
+def test_a_wrong_start_is_shown_with_its_reason(qapp, tmp_path, monkeypatch, hello, reason):
+    monkeypatch.setenv("MIRCMD_TEST_HELLO", hello)  # the process inherits the environment
+    make_package(tmp_path, "program", "bad_hello.py", {"program": {"supported_node_types": ["test:root"]}})
+    extensions = ExtensionsManager()
+    extensions.load_extensions(tmp_path)
+    window = ProcessProgram(item=node(), package=next(iter(extensions.get_programs())).package)
+    window.view.show()
+    assert pump(lambda: window.view.state == "stopped")
+    assert reason in " ".join(label.text() for label in window.view.findChildren(QLabel))
+    ProgramProcess.stop_all()
+
+
+def test_at_the_exit_the_process_ends_by_itself(package):
+    """The end of the channel is enough: SIGTERM comes only if the process does not end in time."""
+    Window(node(), package)
+    process = ProgramProcess.running["test:program"]._process
+    assert process is not None and process._popen is not None
+    popen = process._popen
+    ProgramProcess.stop_all()
+    assert popen.returncode == 0
 
 
 def test_a_crash_leaves_the_last_frame_and_a_restart(package):

@@ -14,6 +14,7 @@
 import itertools
 import logging
 import math
+import time
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMdiSubWindow, QPushButton, Q
 
 from mir_commander.extensions.manifest import PROJECT_WRITE, Metadata, ProgramSection
 from mir_commander.extensions.process import tree
-from mir_commander.extensions.process.process import ExtensionProcess
+from mir_commander.extensions.process.process import EXIT_GRACE_S, ExtensionProcess
 from mir_commander.extensions.process.program_ui import ProgramUi
 from mir_commander.item import Item
 from mir_commander.node_data import NodeData, Segment
@@ -86,11 +87,16 @@ class ProgramProcess:
 
     @classmethod
     def stop_all(cls):
-        """At the exit of the application."""
-        for process in list(cls.running.values()):
-            process.windows.clear()
-            if process._process is not None:
-                process._process.terminate()
+        """At the exit of the application: the processes see the end of their channels and have EXIT_GRACE_S to end
+        by themselves, all of them at once; then the rest are asked to end."""
+        processes = [p._process for p in cls.running.values() if p._process is not None]
+        for program in cls.running.values():
+            program.windows.clear()
+        for process in processes:
+            process.stop()
+        deadline = time.monotonic() + EXIT_GRACE_S
+        for process in processes:
+            process.terminate(deadline)
         cls.running.clear()
 
     def __init__(self, package: ProgramPackage):
@@ -319,7 +325,12 @@ class ProgramProcess:
         width, height = message["width"], message["height"]
         rgba = bytes(self._staged(process, {**message, "len": width * height * 4}))
         window.ui.save_image(
-            str(message["path"]), width, height, rgba, lambda saved: process.reply(message, saved=saved)
+            str(message["path"]),
+            width,
+            height,
+            rgba,
+            lambda saved: process.reply(message, saved=saved),
+            lambda error: process.reply_error(message, "failed", error),
         )
 
 
@@ -529,8 +540,12 @@ class ProgramView(QWidget):
             program.send(message)
             self.request_render()
 
+    def _dpr(self) -> float:
+        """Physical pixels of the frame per logical pixel of the window: input is in pixels of the frame."""
+        return self.frame[2] if self.frame else self.devicePixelRatioF()
+
     def _position(self, event) -> tuple[int, int]:
-        dpr = self.frame[2] if self.frame else self.devicePixelRatioF()
+        dpr = self._dpr()
         return round(event.position().x() * dpr), round(event.position().y() * dpr)
 
     def _pointer(self, kind: str, event, button: str | None):
@@ -561,15 +576,15 @@ class ProgramView(QWidget):
 
     def wheelEvent(self, event):
         x, y = self._position(event)
-        angle, pixels = event.angleDelta(), event.pixelDelta()
+        angle, pixels, dpr = event.angleDelta(), event.pixelDelta(), self._dpr()
         message = {
             "type": "wheel",
             "x": x,
             "y": y,
             "dx": angle.x() / 120,
             "dy": angle.y() / 120,
-            "px": pixels.x(),
-            "py": pixels.y(),
+            "px": round(pixels.x() * dpr),  # Qt gives logical pixels
+            "py": round(pixels.y() * dpr),
             "modifiers": keys.modifiers(event.modifiers()),
         }
         self._send(message)

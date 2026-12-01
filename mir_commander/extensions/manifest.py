@@ -1,14 +1,17 @@
 """manifest.yaml of an extension package (docs/extensions/README.md, "Пакет и манифест")."""
 
 from enum import Enum
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PROJECT_WRITE = "project.write"
 CAPABILITIES = {PROJECT_WRITE}
 
 
 class Metadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: str
     name: str
     version: str
@@ -80,3 +83,16 @@ class ExtensionManifest(BaseModel):
     program: ProgramSection | None = None
     file_importer: FileImporterSection | None = None
     file_exporter: FileExporterSection | None = None
+
+    @model_validator(mode="after")
+    def _check_type(self) -> Self:
+        """The section of the type and no other; an executable for every type but icons."""
+        sections = {"program": self.program, "file_importer": self.file_importer, "file_exporter": self.file_exporter}
+        present = {name for name, section in sections.items() if section is not None}
+        expected = set() if self.type is ExtensionType.ICONS else {self.type.value}
+        if present != expected:
+            wanted = f"the section {self.type.value}" if expected else "no sections"
+            raise ValueError(f"a {self.type.value} package has {wanted}, not {sorted(present) or 'none'}")
+        if (self.type is ExtensionType.ICONS) == bool(self.executable):
+            raise ValueError("icons have no executable" if self.executable else "the executable is missing")
+        return self

@@ -10,6 +10,7 @@ from mir_commander.application import Application
 from mir_commander.consts import DIR, FROZEN
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.extensions_manager import ExtensionsManager
+from mir_commander.node_data import raise_descriptor_limit
 
 PLATFORM = platform.system().lower()
 logger = log.getLogger(__name__)
@@ -112,6 +113,7 @@ def main():
     _setup_app_directories()
 
     log.setup()
+    logger.debug("Open descriptors: at most %d", raise_descriptor_limit())
 
     install_cli = args.install_cli if "install_cli" in args else False
     integrate_desktop = args.integrate_desktop if "integrate_desktop" in args else False

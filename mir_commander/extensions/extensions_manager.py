@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -20,12 +20,16 @@ from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 logger = logging.getLogger(__name__)
 
 
+# An extension at a reload: its type and id.
+ExtensionKey = tuple[ExtensionType, str]
+
+
 @dataclass
 class Extension:
     path: Path
     manifest: ExtensionManifest
     enabled: bool
-    # What tells a changed package from the same one at a reload: its manifest and its executable.
+    # What tells a changed package from the same one at a reload: its manifest and the size and time of its files.
     fingerprint: str = ""
 
 
@@ -63,16 +67,27 @@ class ExtensionsRegistry:
     file_exporters: dict[str, FileExporterExtension] = field(default_factory=dict)
     programs: dict[str, ProgramExtension] = field(default_factory=dict)
 
-    def all(self) -> dict[str, Extension]:
-        return {**self.icons, **self.file_importers, **self.file_exporters, **self.programs}
+    def all(self) -> dict[ExtensionKey, Extension]:
+        """Every extension by its type and id: an id is unique only among the extensions of one type."""
+        kinds: dict[ExtensionType, Mapping[str, Extension]] = {
+            ExtensionType.ICONS: self.icons,
+            ExtensionType.FILE_IMPORTER: self.file_importers,
+            ExtensionType.FILE_EXPORTER: self.file_exporters,
+            ExtensionType.PROGRAM: self.programs,
+        }
+        return {
+            (kind, extension_id): extension
+            for kind, extensions in kinds.items()
+            for extension_id, extension in extensions.items()
+        }
 
 
 class ExtensionsManager:
     def __init__(self):
         self._extensions_registry = ExtensionsRegistry()
         self._extensions_dir: Path | None = None
-        # Called after a reload with the ids of the extensions that changed and of those that are gone.
-        self.reload_callbacks: list[Callable[[set[str], set[str]], None]] = []
+        # Called after a reload with the extensions (type, id) that changed and those that are gone.
+        self.reload_callbacks: list[Callable[[set[ExtensionKey], set[ExtensionKey]], None]] = []
 
     def load_extensions(self, extensions_dir: Path):
         if not extensions_dir.exists():
@@ -172,16 +187,14 @@ class ExtensionsManager:
             raise ExtensionsManagerError(f"{json_path} must map node types to paths of images")
         return IconsExtension(path=entry, manifest=manifest, enabled=True, icons=icons)
 
-    def _executable(self, manifest: ExtensionManifest, entry: Path, section: object) -> Path:
-        if section is None:
-            raise ExtensionsManagerError(f"Extension {manifest.metadata.id} has no {manifest.type.value} section")
+    def _executable(self, manifest: ExtensionManifest, entry: Path) -> Path:
         try:
             return resolve_executable(entry, manifest.executable)
         except ValueError as error:
             raise ExtensionsManagerError(f"Extension {manifest.metadata.id}: {error}") from error
 
     def _load_file_importer_extension(self, manifest: ExtensionManifest, entry: Path) -> FileImporterExtension:
-        executable = self._executable(manifest, entry, manifest.file_importer)
+        executable = self._executable(manifest, entry)
         assert manifest.file_importer is not None
         extensions = [suffix.lower() for suffix in manifest.file_importer.extensions]
         return FileImporterExtension(
@@ -189,7 +202,7 @@ class ExtensionsManager:
         )
 
     def _load_file_exporter_extension(self, manifest: ExtensionManifest, entry: Path) -> FileExporterExtension:
-        executable = self._executable(manifest, entry, manifest.file_exporter)
+        executable = self._executable(manifest, entry)
         assert manifest.file_exporter is not None
         try:
             formats = [
@@ -214,7 +227,7 @@ class ExtensionsManager:
         from mir_commander.extensions.process.control_panel import ProcessControlPanel
         from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage
 
-        executable = self._executable(manifest, entry, manifest.program)
+        executable = self._executable(manifest, entry)
         section = manifest.program
         assert section is not None
         if unknown := set(section.capabilities) - CAPABILITIES:
@@ -266,9 +279,10 @@ def _read_manifest(entry: Path) -> tuple[ExtensionManifest, str]:
 
 
 def _fingerprint(manifest: str, extension: Extension) -> str:
+    """The manifest and the size and time of every file of the package: schemas and resources count too."""
     digest = hashlib.sha256(manifest.encode())
-    executable = getattr(extension, "executable", None)
-    if isinstance(executable, Path) and executable.is_file():
-        stat = executable.stat()
-        digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
+    for path in sorted(extension.path.rglob("*")):
+        if path.is_file():
+            stat = path.stat()
+            digest.update(f"{path.relative_to(extension.path)}:{stat.st_size}:{stat.st_mtime_ns}\n".encode())
     return digest.hexdigest()

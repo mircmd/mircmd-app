@@ -7,7 +7,16 @@ import sys
 
 import pytest
 
-from mir_commander.node_data import ARENAS, LARGE_NODE, Arena, NodeData, Segment, slice_size
+from mir_commander.node_data import (
+    ARENAS,
+    DESCRIPTORS,
+    LARGE_NODE,
+    Arena,
+    NodeData,
+    Segment,
+    raise_descriptor_limit,
+    slice_size,
+)
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no descriptors of shared memory on Windows")
 
@@ -117,3 +126,16 @@ def test_segments_are_sparse():
     segment.view(0, 4)[:] = b"page"
     assert bytes(segment.view(0, 4)) == b"page" and mmap.PAGESIZE <= segment.size
     segment.close()
+
+
+def test_the_limit_of_descriptors_is_raised():
+    """256 descriptors (an application started from the Finder) are not enough for a thousand large nodes."""
+    import resource  # Unix only
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (256, hard))
+    try:
+        wanted = DESCRIPTORS if hard == resource.RLIM_INFINITY else min(DESCRIPTORS, hard)
+        assert raise_descriptor_limit() == wanted == resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))

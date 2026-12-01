@@ -82,11 +82,26 @@ class ProgramUi:
         dialog.deleteLater()
 
     # --- images -----------------------------------------------------------------------------------------
-    def save_image(self, path: str, width: int, height: int, rgba: bytes, done: Callable[[bool], None]):
-        """Writes the image, asking the user first if the file exists; done(False) if the user declines."""
+    def save_image(
+        self,
+        path: str,
+        width: int,
+        height: int,
+        rgba: bytes,
+        saved: Callable[[bool], None],
+        failed: Callable[[str], None],
+    ):
+        """Writes the image, asking the user first if the file exists: saved(True) when it is written, saved(False)
+        when the user declines, failed(error) when it cannot be written."""
+
+        def write():
+            if (error := self._write_image(path, width, height, rgba)) is None:
+                saved(True)
+            else:
+                failed(error)
+
         if not Path(path).exists():
-            self._write_image(path, width, height, rgba)
-            done(True)
+            write()
             return
         box = QMessageBox(
             QMessageBox.Icon.Warning,
@@ -98,17 +113,19 @@ class ProgramUi:
         yes = box.button(QMessageBox.StandardButton.Yes)
 
         def finished():
-            saved = box.clickedButton() is yes
-            if saved:
-                self._write_image(path, width, height, rgba)
+            overwrite = box.clickedButton() is yes
             box.deleteLater()
-            done(saved)
+            if overwrite:
+                write()
+            else:
+                saved(False)
 
         box.finished.connect(finished)
         box.setWindowModality(Qt.WindowModality.ApplicationModal)
         box.show()
 
-    def _write_image(self, path: str, width: int, height: int, rgba: bytes):
+    def _write_image(self, path: str, width: int, height: int, rgba: bytes) -> str | None:
+        """Writes the image; the error, or None. The error goes to the console: the program tells the user."""
         image = QImage(rgba, width, height, width * 4, QImage.Format.Format_RGBA8888)
         image.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
         writer = QImageWriter(path)
@@ -116,14 +133,8 @@ class ProgramUi:
         if writer.write(image):
             self._program.send_message_signal.emit(MessageChannel.CONSOLE, f"{name}: {path} saved successfully")
             self._program.send_message_signal.emit(MessageChannel.STATUS, "Image saved")
-            return
-        logger.error("[%s] cannot save the image %s: %s", self._id, path, writer.errorString())
-        self._program.send_message_signal.emit(MessageChannel.CONSOLE, f"{name}: error saving image {path}")
-        show_message_box(
-            {
-                "icon": "critical",
-                "title": "Save image",
-                "text": f"Could not save image:\n{path}\n{writer.errorString()}",
-            },
-            self._widget.window(),
-        )
+            return None
+        error = writer.errorString()
+        logger.error("[%s] cannot save the image %s: %s", self._id, path, error)
+        self._program.send_message_signal.emit(MessageChannel.CONSOLE, f"{name}: error saving image {path}: {error}")
+        return error

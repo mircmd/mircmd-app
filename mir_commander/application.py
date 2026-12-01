@@ -7,10 +7,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mir_commander.app_config import AppConfig, ApplyCallbacks
 from mir_commander.consts import DIR
-from mir_commander.extensions.extensions_manager import ExtensionsManager
+from mir_commander.extensions.extensions_manager import ExtensionKey, ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.file_importer import FileImporter
 from mir_commander.extensions.icons import Icons
+from mir_commander.extensions.manifest import ExtensionType
 from mir_commander.extensions.process.program import ProgramProcess, extensions_reloaded
 from mir_commander.extensions.program import Program
 from mir_commander.project_window import ProjectWindow
@@ -168,9 +169,12 @@ class Application(QApplication):
         else:
             logger.error("Failed to open stylesheet file: %s", styles.errorString())
 
-    def _extensions_reloaded(self, changed: set[str], removed: set[str]):
+    def _extensions_reloaded(self, changed: set[ExtensionKey], removed: set[ExtensionKey]):
+        def programs(keys: set[ExtensionKey]) -> set[str]:
+            return {extension_id for kind, extension_id in keys if kind is ExtensionType.PROGRAM}
+
         packages = {p.manifest.metadata.id: p.package for p in self.extensions_manager.get_programs() if p.package}
-        extensions_reloaded(changed, removed, packages)
+        extensions_reloaded(programs(changed), programs(removed), packages)
 
     def run(self) -> int:
         self.project_window.show()

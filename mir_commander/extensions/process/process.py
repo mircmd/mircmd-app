@@ -7,7 +7,11 @@ export, a program) through `on_message`; the owner answers requests with reply()
 handler (KeyError, TypeError, ValueError for invalid arguments) is the answer "invalid".
 
 The host never interrupts a process by time. A request without an answer for BUSY_AFTER_MS makes the
-process "busy", which the owner shows; only the user stops it (stop() or kill()).
+process "busy", which the owner shows; only the user stops it (stop() or kill()). A process that waits for the
+host's answer to its own request (the user is asked something) is not busy.
+
+The first message of the process is its hello; another first message or another protocol version ends the
+process, and the reason is what the owner shows.
 """
 
 import collections
@@ -26,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 import shiboken6
 from PySide6.QtCore import QLocale, QObject, QTimer, Signal
 
-from mir_commander.extensions.process.channel import Channel, in_gui_thread, weak_method
+from mir_commander.extensions.process.channel import Channel, ChannelError, in_gui_thread, weak_method
 from mir_commander.extensions.process.package import platform_key
 from mir_commander.node_data import ARENAS, NodeData, Segment
 
@@ -37,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 PROTOCOL = 1
 BUSY_AFTER_MS = 2000
+EXIT_GRACE_S = 0.5  # at the exit of the application, the time processes have to end by themselves
 STDERR_LINES = 20  # kept for the reason of a crash
 
 
@@ -80,6 +85,9 @@ class ExtensionProcess(QObject):
         self._stderr: collections.deque[str] = collections.deque(maxlen=STDERR_LINES)
         self._ended_by_host = False
         self._done = False
+        self._greeted = False
+        self._failure = ""  # why the host ended the process, e.g. another protocol: the reason of its end
+        self._unanswered: set[int] = set()  # requests of the process the host has not answered yet
         self.busy = False
         self._busy_timer = QTimer(self, interval=BUSY_AFTER_MS // 4)
         self._busy_timer.timeout.connect(self._check_busy)
@@ -137,16 +145,26 @@ class ExtensionProcess(QObject):
         if self._channel is not None:
             self._channel.close()
 
+    def fail(self, reason: str):
+        """Ends a process that broke the protocol; `reason` becomes the reason of its end."""
+        logger.error("[%s] %s", self.extension_id, reason)
+        self._failure = reason
+        self.kill()
+
     def kill(self):
         """Stops the process at once (the user pressed Stop or Cancel)."""
         self._ended_by_host = True
         if self._popen is not None and self._popen.poll() is None:
             self._popen.kill()
 
-    def terminate(self):
-        """At the exit of the application: the channel is closed, and the process is asked to end."""
-        self.stop()
-        if self._popen is not None and self._popen.poll() is None:
+    def terminate(self, deadline: float):
+        """At the exit of the application, after stop(): the process may end by itself on the end of the channel
+        until `deadline` (time.monotonic()), then it is asked to end."""
+        if self._popen is None or self._popen.poll() is not None:
+            return
+        try:
+            self._popen.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
             self._popen.terminate()
 
     @property
@@ -164,6 +182,7 @@ class ExtensionProcess(QObject):
         self._done = True
         self._busy_timer.stop()
         self._requests.clear()
+        self._unanswered.clear()
         self._set_busy(False)
         self._leases.clear()
         if self._channel is not None:
@@ -176,6 +195,8 @@ class ExtensionProcess(QObject):
             segment.close()
 
     def _reason(self, code: int) -> str:
+        if self._failure:
+            return self._failure
         if code < 0:
             try:
                 text = f"killed by signal {signal.Signals(-code).name}"
@@ -187,29 +208,49 @@ class ExtensionProcess(QObject):
         return f"{text}\n{tail}" if tail and code != 0 else text
 
     # --- messages ---------------------------------------------------------------------------------------
-    def send(self, message: dict[str, Any], fd: int | None = None):
-        if self._channel is not None and not self._done:
+    def send(self, message: dict[str, Any], fd: int | None = None) -> bool:
+        """False if the message cannot be encoded (e.g. a file name that is not UTF-8): it is logged, not sent."""
+        if self._channel is None or self._done:
+            return True  # nobody to send it to
+        try:
             self._channel.send(message, fd)
+        except ChannelError as error:
+            logger.error("[%s] cannot send %s: %s", self.extension_id, message.get("type"), error)
+            return False
+        return True
 
     def request(self, message: dict[str, Any], callback: Callable[[dict[str, Any]], None]):
-        """Sends a request; callback gets the reply ({"ok": ..., ...}) on the GUI thread."""
+        """Sends a request; callback gets the reply ({"ok": ..., ...}) on the GUI thread, later than this call."""
         request_id = next(self._ids)
         self._requests[request_id] = (callback, time.monotonic())
-        self.send({**message, "id": request_id})
+        if not self.send({**message, "id": request_id}):
+            del self._requests[request_id]
+            reply = {"type": "reply", "re": request_id, "ok": False, "error": "failed"}
+            in_gui_thread(callback, {**reply, "text": f"the {message['type']} request cannot be encoded"})
 
     def reply(self, request: dict[str, Any], **data: Any):
-        if "id" in request:
-            self.send({"type": "reply", "re": request["id"], "ok": True, **data})
+        self._reply(request, {"ok": True, **data})
 
     def reply_error(self, request: dict[str, Any], error: str, text: str = ""):
-        if "id" in request:
-            self.send({"type": "reply", "re": request["id"], "ok": False, "error": error, "text": text})
+        self._reply(request, {"ok": False, "error": error, "text": text})
+
+    def _reply(self, request: dict[str, Any], fields: dict[str, Any]):
+        if "id" not in request:
+            return  # an event
+        if isinstance(request["id"], int):
+            self._unanswered.discard(request["id"])
+        self.send({"type": "reply", "re": request["id"], **fields})
 
     def _on_message(self, message: dict[str, Any]):
         kind = message["type"]
+        if not self._greeted and kind != "hello":
+            self.fail(f"the extension sent {kind} before hello")
+            return
         if kind == "reply":
             self._on_reply(message)
             return
+        if isinstance(message.get("id"), int):  # the id comes from the extension: it may be anything
+            self._unanswered.add(message["id"])
         handler = _COMMON.get(kind)
         try:
             if handler is not None:
@@ -232,9 +273,10 @@ class ExtensionProcess(QObject):
         entry[0](message)
 
     def _check_busy(self):
+        """Busy: a request of the host has waited too long, while the process waits for nothing from the host."""
         now = time.monotonic()
-        busy = any(now - sent >= BUSY_AFTER_MS / 1000 for _, sent in self._requests.values())
-        self._set_busy(busy)
+        waited = any(now - sent >= BUSY_AFTER_MS / 1000 for _, sent in self._requests.values())
+        self._set_busy(waited and not self._unanswered)
 
     def _set_busy(self, busy: bool):
         if busy != self.busy:
@@ -292,9 +334,9 @@ def _log_output(stream, level: int, name: str, kept: collections.deque[str] | No
 
 
 def _hello(process: ExtensionProcess, message: dict[str, Any]):
+    process._greeted = True
     if message.get("protocol") != PROTOCOL:
-        logger.error("[%s] speaks protocol %s, the host %s", process.extension_id, message.get("protocol"), PROTOCOL)
-        process.kill()
+        process.fail(f"the extension speaks protocol {message.get('protocol')}, Mir Commander speaks {PROTOCOL}")
         return
     logger.debug("[%s] started, SDK %s", process.extension_id, message.get("sdk"))
 
@@ -315,6 +357,10 @@ def _staging(process: ExtensionProcess, message: dict[str, Any]):
 
 
 def _release_staging(process: ExtensionProcess, message: dict[str, Any]):
+    if process._kind != "program":
+        # an importer's buffers become the arenas of its nodes once it has exited: they are not its to release
+        logger.error("[%s] %s extensions cannot release buffers", process.extension_id, process._kind)
+        return
     segment = process._staging.pop(message["seg"], None)
     if segment is not None:
         process.drop_segment(segment.id)

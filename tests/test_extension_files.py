@@ -3,6 +3,7 @@
 import gc
 import logging
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import cast
@@ -12,6 +13,7 @@ import pytest
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.file_importer import FileImporter
+from mir_commander.extensions.manifest import ExtensionType
 from mir_commander.extensions.process.package import platform_key
 from mir_commander.item import Item
 from mir_commander.node_data import ARENAS, NodeData
@@ -20,6 +22,7 @@ from tests.helpers import make_package, pump
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
 
 IMPORTER = {"file_importer": {"extensions": [".test"]}}
+IMPORTER_TYPE, EXPORTER_TYPE = ExtensionType.FILE_IMPORTER, ExtensionType.FILE_EXPORTER
 FORMATS = {
     "file_exporter": {
         "formats": [
@@ -121,6 +124,19 @@ def test_unknown_fields_and_capabilities(tmp_path, caplog):
     assert "surface" in caplog.text and "unknown capabilities" in caplog.text
 
 
+def test_the_manifest_matches_its_type(tmp_path, caplog):
+    package = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="extra")
+    manifest = package / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("publisher: test", "publisher: test\n  homepage: x"))
+    make_package(tmp_path, "file_importer", "importer.py", {**IMPORTER, **FORMATS}, name="two")
+    make_package(tmp_path, "file_exporter", "exporter.py", {}, name="none")
+    with caplog.at_level(logging.ERROR):
+        extensions = manager(tmp_path)
+    assert list(extensions.get_file_importers()) == [] and list(extensions.get_file_exporters()) == []
+    assert "homepage" in caplog.text and "not ['file_exporter', 'file_importer']" in caplog.text
+    assert "has the section file_exporter, not none" in caplog.text
+
+
 def test_reload_tells_changed_and_removed(tmp_path):
     importer = make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
     make_package(tmp_path, "file_exporter", "exporter.py", FORMATS)
@@ -136,7 +152,23 @@ def test_reload_tells_changed_and_removed(tmp_path):
         if path.is_file():
             path.unlink()
     extensions.reload()
-    assert calls[-1] == ({"test:importer"}, {"test:exporter"})
+    assert calls[-1] == ({(IMPORTER_TYPE, "test:importer")}, {(EXPORTER_TYPE, "test:exporter")})
+    (importer / "data.txt").write_text("a resource")  # any file of the package counts, not only the executable
+    extensions.reload()
+    assert calls[-1] == ({(IMPORTER_TYPE, "test:importer")}, set())
+
+
+def test_one_id_in_two_types_is_two_extensions_at_a_reload(tmp_path):
+    importer = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="same")
+    exporter = make_package(tmp_path, "file_exporter", "exporter.py", FORMATS, name="same_too")
+    manifest = exporter / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("test:same_too", "test:same"))
+    extensions = manager(tmp_path)
+    calls: list = []
+    extensions.reload_callbacks.append(lambda changed, removed: calls.append((changed, removed)))
+    (importer / "data.txt").write_text("changed")
+    extensions.reload()
+    assert calls == [({(IMPORTER_TYPE, "test:same")}, set())]
 
 
 # --- import -------------------------------------------------------------------------------------------------
@@ -184,6 +216,21 @@ def test_failures_of_importers(qapp, tmp_path):
     assert error == "No file importers found"
 
 
+def test_an_importer_cannot_release_the_buffers_of_its_nodes(qapp, tmp_path, caplog):
+    """The buffers become the arenas of the nodes once the importer has exited."""
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    root, error, _ = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "r.test", "RELEASE\n"))
+    assert error == "" and root is not None and bytes(root.get_data()) == b"kept"
+    assert "file_importer extensions cannot release buffers" in caplog.text
+
+
+def test_a_file_name_that_cannot_be_sent_is_an_error(qapp, tmp_path):
+    """A name that is not UTF-8 (possible on Linux) cannot go into JSON: the import fails instead of waiting."""
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    root, error, _ = run_import(FileImporter(manager(tmp_path)), tmp_path / "\udcff.test")
+    assert root is None and "the import request cannot be encoded" in error
+
+
 def test_an_import_is_cancelled(qapp, tmp_path):
     make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
     job = FileImporter(manager(tmp_path)).import_file(write(tmp_path / "h.test", "HANG\n"))
@@ -219,6 +266,17 @@ def test_export_writes_the_subtree(qapp, tmp_path):
     lines = target.read_text().splitlines()
     assert lines == ["settings {}", "root test:root root data", "child test:leaf child data", "outside denied"]
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []  # no temporary file is left
+
+
+def test_an_exported_file_gets_the_usual_permissions(qapp, tmp_path):
+    umask = os.umask(0o022)
+    try:
+        target = tmp_path / "new.txt"
+        assert export(tmp_path, "text", target) == "" and stat.S_IMODE(target.stat().st_mode) == 0o644
+        target.chmod(0o640)  # replacing a file keeps its permissions
+        assert export(tmp_path / "again", "text", target) == "" and stat.S_IMODE(target.stat().st_mode) == 0o640
+    finally:
+        os.umask(umask)
 
 
 def test_a_failed_export_keeps_the_old_file(qapp, tmp_path):

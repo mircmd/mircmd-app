@@ -11,6 +11,7 @@ the target; the host replaces the target with it only on success.
 import bisect
 import logging
 import os
+import stat
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -221,6 +222,7 @@ class ExportJob(QObject):
             fd, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.", suffix=".tmp")
             os.close(fd)
             self._temporary = Path(name)
+            os.chmod(name, _file_mode(self.path))  # mkstemp makes the file private (0600)
             process = ExtensionProcess(
                 self._extension.manifest.metadata.id, self._extension.executable, "file_exporter", self._extension.path
             )
@@ -280,6 +282,16 @@ class ExportJob(QObject):
             except OSError as replace_error:
                 error = str(replace_error)
         self.finished.emit(error)
+
+
+def _file_mode(path: Path) -> int:
+    """The permissions of an exported file: those of the file it replaces, or what a new file gets."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)  # the only way to read it; set back at once (the GUI thread creates the files)
+        os.umask(umask)
+        return 0o666 & ~umask
 
 
 def _close(segments: list[Segment]):

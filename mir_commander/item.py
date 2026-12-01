@@ -1,5 +1,6 @@
+import weakref
 from collections.abc import Buffer
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtGui import QIcon, QStandardItem
 from PySide6.QtWidgets import QApplication
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
 
 class Item(QStandardItem):
     _id_counter = 0
+    # Items by id: a node of a subtree is found without walking the subtree; an item that is gone drops out.
+    _by_id: "weakref.WeakValueDictionary[int, Item]" = weakref.WeakValueDictionary()
 
     def __init__(self, name: str, type: str, data: Buffer | NodeData):
         super().__init__(name)
@@ -28,6 +31,7 @@ class Item(QStandardItem):
 
         Item._id_counter += 1
         self._id = Item._id_counter
+        Item._by_id[self._id] = self
 
         if icon_path := cast("Application", QApplication.instance()).icons.get_icon_path(self._type):
             self.setIcon(QIcon(str(icon_path)))
@@ -36,6 +40,11 @@ class Item(QStandardItem):
 
     def get_id(self) -> int:
         return self._id
+
+    @classmethod
+    def by_id(cls, node_id: Any) -> "Item | None":
+        """The item with this id, if it exists; node_id may come from an extension and be anything."""
+        return cls._by_id.get(node_id) if type(node_id) is int else None
 
     def get_type(self) -> str:
         return self._type

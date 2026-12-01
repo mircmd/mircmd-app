@@ -29,11 +29,32 @@ from collections import deque
 from collections.abc import Buffer, Iterable
 
 ARENA_SIZE = 64 << 20
+DESCRIPTORS = 10240  # the soft limit of open descriptors the host asks for
 LARGE_NODE = ARENA_SIZE // 4
 ALIGNMENT = 16  # node starts: enough for the f64 arrays of the layouts
 
 _names = itertools.count()
 _segment_ids = itertools.count(1)
+
+
+def raise_descriptor_limit() -> int:
+    """Raises the soft limit of open descriptors to DESCRIPTORS if the system allows; returns the limit.
+
+    An arena takes two descriptors in the host, and an application started from the Finder on macOS may open
+    only 256. Extension processes inherit the limit, and they hold descriptors of segments too."""
+    if sys.platform == "win32":
+        return 0
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = DESCRIPTORS if hard == resource.RLIM_INFINITY else min(DESCRIPTORS, hard)
+    if soft == resource.RLIM_INFINITY or soft >= wanted:
+        return soft
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+    except (ValueError, OSError):  # the system refuses: keep what there is
+        return soft
+    return wanted
 
 
 def align(n: int, a: int = ALIGNMENT) -> int:

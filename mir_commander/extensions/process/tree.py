@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from typing import Any
 
+import shiboken6
 from PySide6.QtGui import QStandardItem
 
 from mir_commander.item import Item
@@ -41,8 +42,13 @@ def contains(root: Item, item: QStandardItem | None) -> bool:
     return False
 
 
-def find(root: Item, node_id: int) -> Item | None:
-    return next((item for item in walk(root) if item.get_id() == node_id), None)
+def find(root: Item, node_id: Any) -> Item | None:
+    """The node of root's subtree with this id: looked up by id and checked by its ancestors, the subtree is not
+    walked (a program reads thousands of nodes of a trajectory one by one)."""
+    item = Item.by_id(node_id)
+    if item is not None and shiboken6.isValid(item) and contains(root, item):
+        return item
+    return None
 
 
 def full_name(item: Item) -> str:

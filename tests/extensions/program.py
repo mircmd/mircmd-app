@@ -115,7 +115,7 @@ def act(window: int, name: str):
                 "src": 0,
             }
         )
-        notify(window, f"saved {reply.get('saved')}")
+        notify(window, f"saved {reply.get('saved')} {reply.get('error')}")
     elif name == "show":
         child = windows[window]["tree"]["children"][0]["id"]
         ext.send({"type": "show_node", "window": window, "node": child})
@@ -180,6 +180,8 @@ while True:
         act(message["window"], message["action"].split(":")[0])
     elif kind == "tree_changed":
         notify(message["window"], "tree " + json.dumps(message["ops"]))
+    elif kind == "wheel":
+        notify(message["window"], f"wheel {message['px']} {message['py']}")
     elif kind == "key" and message["kind"] == "press":
         notify(message["window"], f"key {message['key']} {message['code']} {message['modifiers']}")
     elif "id" in message:

@@ -1,4 +1,5 @@
-"""A test importer. The first line of the file says what to do: NODES <n>, NOTMINE, ERROR, CRASH, HANG, BADNODE, BIG."""
+"""A test importer. The first line of the file says what to do: NODES <n>, NOTMINE, ERROR, CRASH, HANG, BADNODE, BIG,
+RELEASE (releases the buffer of its node, which only programs may do)."""
 
 import os
 import sys
@@ -27,6 +28,13 @@ elif command[0] == "BADNODE":
         {"type": "node_add", "parent": None, "name": "r", "node_type": "test:root", "seg": seg, "offset": 3, "size": 4}
     )
     ext.reply_error(request, "failed", f"{reply['error']}: {reply['text']}")
+elif command[0] == "RELEASE":
+    seg, buffer = ext.staging(1 << 16)
+    buffer[:4] = b"kept"
+    message = {"type": "node_add", "parent": None, "name": "root", "node_type": "test:root"}
+    ext.request({**message, "seg": seg, "offset": 0, "size": 4})
+    ext.send({"type": "release_staging", "seg": seg})
+    ext.reply(request, result="done")
 elif command[0] == "BIG":
     size = 20 << 20
     seg, buffer = ext.staging(size)

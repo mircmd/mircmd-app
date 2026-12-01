@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from mir_commander.docks.project_dock.config import TreeConfig
 from mir_commander.docks.project_dock.tree_view import TreeView
 from mir_commander.export_item_dialog import ExportFileDialog
-from mir_commander.extensions.errors import ExtensionsManagerError, FileExporterError
+from mir_commander.extensions.errors import FileExporterError
 from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.extensions_manager import ExtensionsManager, FileExporterExtension
 from mir_commander.extensions.file_exporter import FileExporter
@@ -41,16 +41,22 @@ def export_format(format_id="xyz", node_type=NODE_TYPE, schema=SCHEMA):
 
 
 def extension(extension_id="test", formats=None):
-    manifest = ExtensionManifest(
-        type="file_exporter",
-        protocol="v1",
-        metadata={
-            "id": extension_id,
-            "name": extension_id,
-            "version": "1.0.0",
-            "publisher": "mircmd",
-            "description": "Test",
-        },
+    manifest = ExtensionManifest.model_validate(
+        {
+            "type": "file_exporter",
+            "protocol": "v1",
+            "metadata": {
+                "id": extension_id,
+                "name": extension_id,
+                "version": "1.0.0",
+                "publisher": "mircmd",
+                "description": "Test",
+            },
+            "executable": {"macos-arm64": "bin/exporter"},
+            "file_exporter": {
+                "formats": [{"id": "xyz", "name": "XYZ", "extensions": ["xyz"], "supported_node_types": [NODE_TYPE]}]
+            },
+        }
     )
     return FileExporterExtension(
         path=Path(), manifest=manifest, enabled=True, executable=Path("exporter"), formats=formats or [export_format()]
@@ -194,8 +200,6 @@ def test_loader_rejects_duplicate_formats_and_missing_schemas(tmp_path, caplog):
     manager.load_extensions(tmp_path)
     assert list(manager.get_file_exporters()) == []
     assert "unique IDs" in caplog.text and "missing.json" in caplog.text
-    with pytest.raises(ExtensionsManagerError, match="has no file_exporter section"):
-        manager._load_file_exporter_extension(extension().manifest, tmp_path)
 
 
 def test_switching_formats_with_empty_path(item):

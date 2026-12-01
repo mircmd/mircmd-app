@@ -243,6 +243,7 @@ class MdiArea(QMdiArea):
             if (w := self.currentSubWindow()) is not None and w.program_id == program_id:
                 w.program.action_event(key, data, 0)
         else:
-            for i, window in enumerate(reversed(self.subWindowList(QMdiArea.WindowOrder.ActivationHistoryOrder))):
-                if window.program_id == program_id:
-                    window.program.action_event(key, data, i)
+            # instance_index: the place of the window among the windows of this program, the active one first
+            windows = reversed(self.subWindowList(QMdiArea.WindowOrder.ActivationHistoryOrder))
+            for i, window in enumerate(w for w in windows if w.program_id == program_id):
+                window.program.action_event(key, data, i)

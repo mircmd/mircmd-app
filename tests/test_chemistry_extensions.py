@@ -100,6 +100,7 @@ def test_a_program_draws_a_frame(qapp, extensions, program):
     view.resize(200, 150)
     view.show()
     assert pump(lambda: view.state == "running" and view.frame is not None, 60), view.state
+    assert view.frame is not None
     w, h, _, offset = view.frame
     pixels = struct.unpack_from(f"<{w * h}I", window.frame.view(offset, w * h * 4))
     assert len(set(pixels)) > 1  # something is drawn

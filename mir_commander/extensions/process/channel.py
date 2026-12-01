@@ -39,7 +39,10 @@ class ChannelError(Exception):
 
 
 def encode(message: dict[str, Any]) -> bytes:
-    body = json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    try:
+        body = json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    except ValueError as error:  # NaN or infinity; a lone surrogate, e.g. of a file name that is not UTF-8
+        raise ChannelError(f"the message cannot be encoded: {error}") from error
     if len(body) > MAX_MESSAGE:
         raise ChannelError(f"message of {len(body)} bytes is too large")
     return _HEADER.pack(len(body)) + body
@@ -62,11 +65,15 @@ class Decoder:
                 break
             body = bytes(self._buffer[_HEADER.size : _HEADER.size + length])
             del self._buffer[: _HEADER.size + length]
-            message = json.loads(body)
+            message = json.loads(body, parse_constant=_reject_constant)
             if not isinstance(message, dict) or not isinstance(message.get("type"), str):
                 raise ChannelError("a message must be a JSON object with a string 'type'")
             messages.append(message)
         return messages
+
+
+def _reject_constant(name: str) -> Any:
+    raise ChannelError(f"{name} is not JSON")  # the protocol is strict JSON (RFC 8259) in both directions
 
 
 class _Dispatcher(QObject):
@@ -135,12 +142,8 @@ class Channel:
         self._writer.start()
 
     def send(self, message: dict[str, Any], fd: int | None = None):
-        """Queues a message; a copy of `fd` goes with it (a segment)."""
-        try:
-            data = encode(message)
-        except (ChannelError, ValueError) as error:  # ValueError: NaN or infinity in the message
-            logger.error("[%s] cannot send %s: %s", self._name, message.get("type"), error)
-            return
+        """Queues a message; a copy of `fd` goes with it (a segment). ChannelError: it cannot be encoded."""
+        data = encode(message)
         with self._lock:
             if not self._closing:
                 self._outgoing.put((data, None if fd is None else os.dup(fd)))

@@ -360,7 +360,7 @@ class ProcessProgram(BaseProgram):
         return b""
 
     def opened(self, reply: dict[str, Any]):
-        if not shiboken6.isValid(self.view):
+        if not shiboken6.isValid(self.view) or self.view.state == "closed":
             return  # closed meanwhile
         if not reply["ok"]:
             text = str(reply.get("text") or reply.get("error"))
@@ -411,7 +411,10 @@ class ProcessProgram(BaseProgram):
             self.view.request_render()
 
     def close_event(self):
+        """The window is closed: after close_window the program hears nothing about it, and its frame is freed."""
+        self.view.closed()
         self._process.close_window(self)
+        self.frame.close()
 
     def show_node(self, item: Item):
         self._shown = item
@@ -439,7 +442,7 @@ class ProgramView(QWidget):
 
     # --- state ------------------------------------------------------------------------------------------
     def show_state(self, state: str, text: str):
-        """ "starting", "running", "stopped" (Restart, Close) or "removed" (Close)."""
+        """ "starting", "running", "stopped" (Restart, Close) or "removed" (Close); see also closed()."""
         self.state, self.inflight, self.pending = state, None, False
         self.setMouseTracking(state == "running")  # hover effects of the program's interface
         self.busy = False
@@ -447,6 +450,11 @@ class ProgramView(QWidget):
         if state == "running":
             self.request_render()
         self.update()
+
+    def closed(self):
+        """The window is closed: nothing goes to the program any more, and the frame is no longer shown."""
+        self.state, self.frame, self.inflight, self.pending, self.busy = "closed", None, None, False, False
+        self._overlay.hide()
 
     def set_busy(self, busy: bool):
         if self.state != "running":

@@ -4,6 +4,9 @@ A message is a JSON object framed by its length, u32 little-endian. File descrip
 their `segment` message through SCM_RIGHTS, one sendmsg per such frame. A reader and a writer thread keep
 the GUI thread from ever blocking on the socket: a busy process that does not read cannot stall it.
 
+A descriptor given to send() is duplicated at once and the copy is closed once it is sent: the caller may close
+its own descriptor (e.g. the segment of a window that was closed) while the message still waits in the queue.
+
 The threads hold no Qt objects: what they report goes to the GUI thread through one dispatcher that lives as
 long as the application (in_gui_thread). A Qt object whose last reference went away in a worker thread would
 be destroyed there, while its timers and posted events belong to the GUI thread.
@@ -121,6 +124,8 @@ class Channel:
         self._name = name
         self._outgoing: queue.Queue[tuple[bytes, int | None] | None] = queue.Queue()
         self._on_message, self._on_closed = on_message, on_closed
+        # Guards _closing against the writer: no descriptor is queued after the writer has drained the queue.
+        self._lock = threading.Lock()
         self._closing = False
         self._reader = threading.Thread(target=self._read, name=f"ext-read-{name}", daemon=True)
         self._writer = threading.Thread(target=self._write, name=f"ext-write-{name}", daemon=True)
@@ -130,38 +135,61 @@ class Channel:
         self._writer.start()
 
     def send(self, message: dict[str, Any], fd: int | None = None):
-        """Queues a message; `fd` goes with it (a segment). The descriptor must stay open until it is sent."""
+        """Queues a message; a copy of `fd` goes with it (a segment)."""
         try:
-            self._outgoing.put((encode(message), fd))
+            data = encode(message)
         except (ChannelError, ValueError) as error:  # ValueError: NaN or infinity in the message
             logger.error("[%s] cannot send %s: %s", self._name, message.get("type"), error)
+            return
+        with self._lock:
+            if not self._closing:
+                self._outgoing.put((data, None if fd is None else os.dup(fd)))
 
     def close(self):
         """Ends the channel: the process sees the end of the stream and exits."""
-        if self._closing:
-            return
-        self._closing = True
-        self._outgoing.put(None)
+        with self._lock:
+            if self._closing:
+                return
+            self._closing = True
+            self._outgoing.put(None)
 
     # --- threads ----------------------------------------------------------------------------------------
     def _write(self):
         try:
             while (item := self._outgoing.get()) is not None:
-                data, fd = item
-                if fd is None:
-                    self._sock.sendall(data)
-                    continue
-                fds = array.array("i", [fd])
-                sent = self._sock.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
-                if sent < len(data):
-                    self._sock.sendall(data[sent:])
+                self._send_item(*item)
         except OSError as error:
             logger.debug("[%s] channel write ended: %s", self._name, error)
         finally:
+            self._drain()
             try:
                 self._sock.shutdown(socket.SHUT_WR)
             except OSError:
                 pass
+
+    def _send_item(self, data: bytes, fd: int | None):
+        if fd is None:
+            self._sock.sendall(data)
+            return
+        try:
+            fds = array.array("i", [fd])
+            sent = self._sock.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
+            if sent < len(data):
+                self._sock.sendall(data[sent:])
+        finally:
+            os.close(fd)
+
+    def _drain(self):
+        """Closes the copies of descriptors that will not be sent: the channel ended."""
+        with self._lock:
+            self._closing = True
+            while True:
+                try:
+                    item = self._outgoing.get_nowait()
+                except queue.Empty:
+                    return
+                if item is not None and item[1] is not None:
+                    os.close(item[1])
 
     def _read(self):
         decoder = Decoder()

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QMenu, QMessageBox, QWidget
 
 from mir_commander.sdk.base_program import MessageChannel
 from mir_commander.sdk.ui_dsl.dialog import Dialog, show_message_box
-from mir_commander.sdk.ui_dsl.menu import build_menu
+from mir_commander.sdk.ui_dsl.menu import build_menu, discard_menu
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class ProgramUi:
     # --- the context menu -------------------------------------------------------------------------------
     def _set_menu(self, description: Any):
         if self._menu is not None:
-            self._menu.deleteLater()
+            discard_menu(self._menu, self._widget)
             self._menu = None
         if description is not None:
             self._menu = build_menu(description, self._emit, self._widget)

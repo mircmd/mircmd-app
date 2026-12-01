@@ -82,7 +82,11 @@ class ExtensionsManager:
             raise ExtensionsManagerError(f"Extensions directory is not a directory: {extensions_dir}")
 
         self._extensions_dir = extensions_dir
-        for publisher_entry in sorted(extensions_dir.iterdir()):
+        try:
+            publisher_entries = sorted(extensions_dir.iterdir())
+        except OSError as e:
+            raise ExtensionsManagerError(f"Cannot read extensions directory {extensions_dir}: {e}") from e
+        for publisher_entry in publisher_entries:
             self.load_publisher_extensions(publisher_entry)
 
     def reload(self):
@@ -103,30 +107,32 @@ class ExtensionsManager:
             callback(changed, removed)
 
     def load_publisher_extensions(self, publisher_entry: Path):
+        """Loads every package of the publisher: a broken package is logged and does not stop the others."""
         if not publisher_entry.is_dir():
             return
 
-        for extension_entry in sorted(publisher_entry.iterdir()):
+        try:
+            extension_entries = sorted(publisher_entry.iterdir())
+        except OSError as e:
+            logger.error("Failed to read extensions of %s: %s", publisher_entry, e)
+            return
+        for extension_entry in extension_entries:
             try:
                 self.load_extension(extension_entry)
             except ExtensionsManagerError as e:
                 logger.error("Failed to load extension: %s", e)
 
     def load_extension(self, extension_entry: Path):
+        """Loads one package; any problem of the package is an ExtensionsManagerError."""
         if not extension_entry.is_dir():
             return
 
-        manifest_path = extension_entry / "manifest.yaml"
-        if not manifest_path.exists():
-            raise ExtensionsManagerError(f"Manifest file not found: {manifest_path}")
-
-        manifest_content = manifest_path.read_text()
+        manifest, manifest_content = _read_manifest(extension_entry)
         try:
-            manifest = ExtensionManifest(**yaml.safe_load(manifest_content))
-        except (ValidationError, TypeError, yaml.YAMLError) as e:
-            raise ExtensionsManagerError(f"Invalid manifest {manifest_path}: {e}")
-
-        if errors := check_package(extension_entry):
+            errors = check_package(extension_entry)
+        except OSError as e:
+            raise ExtensionsManagerError(f"Cannot read package {manifest.metadata.id}: {e}") from e
+        if errors:
             raise ExtensionsManagerError(f"Invalid package {manifest.metadata.id}: {'; '.join(errors)}")
 
         loaders = {
@@ -158,7 +164,13 @@ class ExtensionsManager:
         json_path = entry / "extension.json"
         if not json_path.exists():
             raise ExtensionsManagerError(f"JSON file not found: {json_path}")
-        return IconsExtension(path=entry, manifest=manifest, enabled=True, icons=json.loads(json_path.read_text()))
+        try:
+            icons = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:  # ValueError: not UTF-8 or not JSON
+            raise ExtensionsManagerError(f"Invalid {json_path}: {e}") from e
+        if not isinstance(icons, dict) or not all(isinstance(path, str) for path in icons.values()):
+            raise ExtensionsManagerError(f"{json_path} must map node types to paths of images")
+        return IconsExtension(path=entry, manifest=manifest, enabled=True, icons=icons)
 
     def _executable(self, manifest: ExtensionManifest, entry: Path, section: object) -> Path:
         if section is None:
@@ -238,7 +250,19 @@ def _read_schema(entry: Path, path: str | None) -> dict[str, Any] | None:
     file = (entry / path).resolve()
     if not file.is_relative_to(entry.resolve()):
         raise ValueError(f"settings schema {path} is outside the package")
-    return json.loads(file.read_text())
+    return json.loads(file.read_text(encoding="utf-8"))
+
+
+def _read_manifest(entry: Path) -> tuple[ExtensionManifest, str]:
+    """The manifest of the package and its text."""
+    path = entry / "manifest.yaml"
+    if not path.exists():
+        raise ExtensionsManagerError(f"Manifest file not found: {path}")
+    try:
+        content = path.read_text(encoding="utf-8")
+        return ExtensionManifest(**yaml.safe_load(content)), content
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, ValidationError) as e:  # TypeError: not a mapping
+        raise ExtensionsManagerError(f"Invalid manifest {path}: {e}") from e
 
 
 def _fingerprint(manifest: str, extension: Extension) -> str:

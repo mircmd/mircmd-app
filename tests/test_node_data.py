@@ -53,6 +53,23 @@ def test_a_large_node_has_an_arena_of_its_own():
     assert len(ARENAS.stats()) == before  # returned to the system
 
 
+def test_a_buffer_of_any_size_is_returned_when_its_nodes_are_freed():
+    """An importer's buffer may be as large as its node, which need not be a multiple of the alignment."""
+    before = len(ARENAS.stats())
+    size = LARGE_NODE + 8
+    segment = Segment(size, readonly_fd=True)
+    arena = Arena(segment, dedicated=True, used=[(0, size)])
+    ARENAS.adopt(arena)
+    node = NodeData.in_arena(arena, 0, size)
+    del node
+    gc.collect()
+    assert len(ARENAS.stats()) == before and segment.fd is None  # returned to the system
+    shared = Arena(Segment(100), dedicated=False, used=[(80, 20)])  # the last node ends inside its slice
+    shared.release(80, 20)
+    assert shared.empty
+    shared.close()
+
+
 def test_another_process_maps_an_arena_read_only():
     node = NodeData.from_bytes(b"shared bytes")
     segment = node.segment

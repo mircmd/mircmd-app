@@ -78,6 +78,17 @@ def test_windows_of_a_program_share_one_process_and_draw_their_frames(package):
     first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
     assert len(ProgramProcess.running) == 1 and len(ProgramProcess.running["test:program"].windows) == 2
     assert first.pixel() == 0xFF800000 and second.pixel() == 0xFF200000
+
+
+def test_a_closed_window_frees_its_frame_and_the_program_hears_nothing_more_of_it(package):
+    first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
+    second.view.setFocus()
+    assert pump(lambda: second.view.hasFocus() and second.view.inflight is None)
+    frame = second.program.frame
+    second.close()  # the window loses the focus after close_window, and is hidden
+    assert frame.fd is None and frame.map.closed
+    # The test program dies on a message about a window it does not know: that would stop the first window too.
+    assert not pump(lambda: first.view.state != "running", 1.0)
     process = ProgramProcess.running["test:program"]._process
     assert process is not None
     first.close()

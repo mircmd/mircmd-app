@@ -2,7 +2,7 @@
 
 The items are actions, separators and submenus. An action sends "<id>:<on_trigger>" like the events of widgets.
 Its shortcut ("Mod+ArrowRight", see sdk/keys.py) works while the focus is in the given widget, whether or not the
-menu is open.
+menu is open, until the menu is discarded (discard_menu).
 """
 
 from collections.abc import Callable, Iterator
@@ -65,6 +65,13 @@ def build_menu(description: Any, emit: Callable[[str, dict[str, Any]], None], sh
     return menu
 
 
+def discard_menu(menu: QMenu, shortcuts_widget: QWidget):
+    """Removes a menu made by build_menu: its shortcuts stop working at once, not when the menu is deleted."""
+    for action in menu.findChildren(QAction):
+        shortcuts_widget.removeAction(action)
+    menu.deleteLater()
+
+
 def _fill(menu: QMenu, items: list[Any], emit: Callable[[str, dict[str, Any]], None], shortcuts_widget: QWidget):
     for item in items:
         if isinstance(item, MenuSeparator):
@@ -72,11 +79,14 @@ def _fill(menu: QMenu, items: list[Any], emit: Callable[[str, dict[str, Any]], N
         elif isinstance(item, Submenu):
             _fill(menu.addMenu(item.text), item.items, emit, shortcuts_widget)
         else:
-            menu.addAction(_action(item, emit, shortcuts_widget))
+            menu.addAction(_action(menu, item, emit, shortcuts_widget))
 
 
-def _action(item: MenuAction, emit: Callable[[str, dict[str, Any]], None], shortcuts_widget: QWidget) -> QAction:
-    action = QAction(item.text, shortcuts_widget)
+def _action(
+    menu: QMenu, item: MenuAction, emit: Callable[[str, dict[str, Any]], None], shortcuts_widget: QWidget
+) -> QAction:
+    # The menu owns the action: a menu built anew for the same widget does not leave the old shortcuts on it.
+    action = QAction(item.text, menu)
     action.setEnabled(item.enabled)
     action.setStatusTip(item.status_tip)
     action.triggered.connect(lambda: emit(f"{item.id}:{item.on_trigger}", {}))

@@ -112,7 +112,7 @@ class Arena:
         for offset, size in sorted(used):
             if offset > start:
                 self._free.append((start, offset - start))
-            start = offset + slice_size(size)
+            start = offset + self._span(offset, size)
         if start < segment.size:
             self._free.append((start, segment.size - start))
 
@@ -132,6 +132,11 @@ class Arena:
     def address(self) -> int:
         return self.segment.address
 
+    def _span(self, offset: int, size: int) -> int:
+        """What the node at offset takes: its slice, but not past the end of the segment. A buffer written by an
+        importer may end inside its last slice: its size need not be a multiple of ALIGNMENT."""
+        return min(slice_size(size), self.size - offset)
+
     def allocate(self, size: int) -> int | None:
         """First fit; returns the offset of the block or None."""
         size = slice_size(size)
@@ -145,7 +150,7 @@ class Arena:
         return None
 
     def release(self, offset: int, size: int):
-        size = slice_size(size)
+        size = self._span(offset, size)
         i = bisect.bisect(self._free, (offset, size))
         self._free.insert(i, (offset, size))
         # merge with the neighbours

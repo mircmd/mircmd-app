@@ -23,7 +23,7 @@ from mir_commander.extensions.process.control_panel import ProcessControlPanel
 from mir_commander.extensions.process.program import ProgramPackage
 from mir_commander.sdk.ui_dsl.builder import Builder, PatchError
 from mir_commander.sdk.ui_dsl.dialog import Dialog
-from mir_commander.sdk.ui_dsl.menu import build_menu
+from mir_commander.sdk.ui_dsl.menu import build_menu, discard_menu
 from mir_commander.sdk.ui_dsl.schema import Root
 from mir_commander.sdk.widgets import StackItemLayout
 
@@ -492,6 +492,16 @@ def test_context_menu(qapp):
         build_menu([{"type": "unknown"}], lambda *_: None, owner)
     with pytest.raises(ValueError, match="unknown modifier"):
         build_menu([{**MENU[2], "shortcut": "Hyper+B"}], lambda *_: None, owner)
+
+
+def test_a_new_menu_replaces_the_shortcuts_of_the_old_one(qapp):
+    """The program sends its menu again after each open of the window (Restart, Reload extensions)."""
+    owner = QWidget()
+    old = build_menu(MENU, lambda *_: None, owner)
+    discard_menu(old, owner)
+    build_menu(MENU, lambda *_: None, owner)
+    shortcuts = [action for action in owner.actions() if action.shortcut() == QKeySequence("Ctrl+B")]
+    assert len(shortcuts) == 1  # two actions with one key: Qt calls the shortcut ambiguous and runs neither
 
 
 def dialog(tmp_path, events: list, parent: QWidget) -> Dialog:

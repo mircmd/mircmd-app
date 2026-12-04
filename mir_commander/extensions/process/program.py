@@ -346,7 +346,7 @@ class ProcessProgram(BaseProgram):
         super().__init__(item)
         self.root = item
         self.package = package
-        self.args = kwargs  # e.g. {"all": True}: how the window was asked to open
+        self.args = kwargs  # how the window was asked to open: the args of open_window
         self.window_id = next(self._window_ids)
         half = _frame_half()
         self.frame = Segment(2 * half)

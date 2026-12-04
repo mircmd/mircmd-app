@@ -14,8 +14,6 @@ __pycache__/
 *.so
 *.dll
 *.dylib
-*.cpp
-*.c
 
 # Virtual environments
 .venv/

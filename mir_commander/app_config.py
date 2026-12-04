@@ -2,10 +2,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from mir_commander.docks.config import DocksConfig
-from mir_commander.sdk.config import BaseConfig, BaseModel
+from mir_commander.sdk.config import BaseConfig
 from mir_commander.settings.config import SettingsConfig
 
 

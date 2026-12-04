@@ -9,15 +9,13 @@ alwaysApply: true
 - Always run scripts using the virtual environment in the `.venv` directory, as all libraries are installed there.
 
 Tech stack:
-- Python >=3.13
-- OpenGL >=3.3 and <=4.1 - pyopengl
+- Python >=3.14.5
 - Qt6 library - PySide6
 - Pydantic 2.x
-- numpy
 
 Tests stack:
 - pytest
 
 Build stack:
-- cython >= 3
-- setuptools
+- uv
+- cx-freeze

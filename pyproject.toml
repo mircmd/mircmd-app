@@ -21,10 +21,6 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
-    "cython~=3.3.0",
-    # include files of numpy for the Cython build (build_scripts/build_lib.py)
-    "numpy~=2.5.3",
-    "setuptools~=84.0.0",
     "mypy~=2.3.1",
     "pre-commit~=4.6.2",
     "pre-commit-hooks~=6.0.0",
@@ -81,7 +77,7 @@ packages = [
     # the following packages can't automatically be found by cxfreeze
     "logging",
 ]
-excludes = ["cython", "pytest", "setuptools", "tkinter"]
+excludes = ["pytest", "setuptools", "tkinter"]
 include_files = [
     [
         "resources/policy/LICENSE.txt",

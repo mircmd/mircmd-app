@@ -614,21 +614,6 @@
         <source>Open With</source>
         <translation>Открыть в</translation>
     </message>
-    <message>
-        <location filename="../../mir_commander/ui/docks/project_dock/tree_view.py" line="88"/>
-        <source>View Structures</source>
-        <translation>Показать структуры</translation>
-    </message>
-    <message>
-        <location filename="../../mir_commander/ui/docks/project_dock/tree_view.py" line="89"/>
-        <source>VS_Child</source>
-        <translation>Дочерние</translation>
-    </message>
-    <message>
-        <location filename="../../mir_commander/ui/docks/project_dock/tree_view.py" line="94"/>
-        <source>VS_All</source>
-        <translation>Все</translation>
-    </message>
 </context>
 <context>
     <name>SchemaSettingsWidget</name>

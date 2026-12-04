@@ -26,14 +26,6 @@ logs/
 *.pyproject*
 mircmd
 
-# Cython build artifacts
-dist_cython/
-*.so
-*.pyd
-*.c
-*.cpp
-mir_commander/**/*.so
-mir_commander/**/*.pyd
 target
 node_modules
 dist-ssr

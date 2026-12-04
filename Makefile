@@ -87,20 +87,9 @@ pre-commit-uninstall: check-venv  ## Uninstall pre-commit hooks
 init: venv install scripts resources  ## Initialize the project
 	@echo "$(COLOUR_GREEN)Project initialized. Activate the virtual environment with 'source $(VIRTUAL_ENV)/bin/activate'$(END_COLOUR)"
 
-.PHONY: build-lib-pyx
-build-lib-pyx: check-venv  ## Build only .pyx files
-	@$(VIRTUAL_ENV)/bin/python build_scripts/build_lib.py --only-pyx
-	@echo "$(COLOUR_GREEN)Building completed successfully!$(END_COLOUR)"
-
-.PHONY: build-lib
-build-lib: check-venv  ## Build all python files
-	@$(VIRTUAL_ENV)/bin/python build_scripts/build_lib.py
-	@echo "$(COLOUR_GREEN)Building completed successfully!$(END_COLOUR)"
-
 .PHONY: dist-mac
-dist-mac: resources build-lib  ## Build .app and .dmg files for macOS. Should be run on macOS host.
+dist-mac: resources  ## Build .app and .dmg files for macOS. Should be run on macOS host.
 	@$(VIRTUAL_ENV)/bin/cxfreeze bdist_mac
-	@find build/$(APP_NAME).app/Contents/Resources/lib/mir_commander -name '*.cpp' -type f -delete
 	@tiffutil -cathidpicheck resources/building/macos/background.png resources/building/macos/background-2x.png \
 	-out build/background.tiff
 	$(VIRTUAL_ENV)/bin/python build_scripts/build_dmg.py
@@ -124,11 +113,10 @@ download-appimagetool:  ## Download appimagetool and runtime. Only for Linux.
 	fi
 
 .PHONY: dist-linux
-dist-linux: resources build-lib download-appimagetool  ## Build .AppImage file for Linux. Should be run on Linux host.
+dist-linux: resources download-appimagetool  ## Build .AppImage file for Linux. Should be run on Linux host.
 	@rm -rf build/exe.linux-$(ARCH)-$(PYTHON_VERSION)
 	@rm -rf build/AppDir
 	@$(VIRTUAL_ENV)/bin/cxfreeze build_exe
-	@find build/exe.linux-$(ARCH)-$(PYTHON_VERSION)/lib/mir_commander -name '*.cpp' -type f -delete
 	@find build/exe.linux-$(ARCH)-$(PYTHON_VERSION)/lib/mir_commander -name '.DS_Store' -type f -delete
 	@mkdir -p build/AppDir
 	@cp -r build/exe.linux-$(ARCH)-$(PYTHON_VERSION)/* build/AppDir
@@ -167,16 +155,8 @@ dist-linux-docker-%:  ## Build .AppImage file for Linux using Docker for a speci
 dist-linux-docker: dist-linux-docker-amd64 dist-linux-docker-arm64  ## Build .AppImage file for Linux using Docker (all architectures). Can be run on any OS that supports Docker.
 	@echo "$(COLOUR_GREEN)Docker build completed successfully!$(END_COLOUR)"
 
-.PHONY: clean-cpp
-clean-cpp:  ## Clean C++ build artifacts
-	@find mir_commander -name '*.cpp' -type f -delete
-	@find mir_commander -name '*.c' -type f -delete
-	@echo "$(COLOUR_GREEN)C++ build artifacts cleaned successfully!$(END_COLOUR)"
-
 .PHONY: clean-build
-clean-build: clean-cpp  ## Clean build artifacts
-	@find mir_commander -name '*.so' -type f -delete
-	@find plugins -name '*.so' -type f -delete
+clean-build:  ## Clean build artifacts
 	@rm -rf build
 	@rm -rf dist
 	@echo "$(COLOUR_GREEN)Build artifacts cleaned successfully!$(END_COLOUR)"
@@ -185,6 +165,5 @@ clean-build: clean-cpp  ## Clean build artifacts
 clean: clean-build  ## Clean up the project
 	@rm -rf __pycache__ .mypy_cache .pytest_cache .ruff_cache .coverage .coverage.*
 	@rm -rf mircmd
-	@find plugins -name '*.rcc' -type f -delete
 	@rm -rf $(VIRTUAL_ENV)
 	@echo "$(COLOUR_GREEN)Cleaning up completed successfully!$(END_COLOUR)"

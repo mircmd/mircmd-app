@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from PySide6.QtCore import Qt
 
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
@@ -20,6 +21,8 @@ from mir_commander.extensions.process.program import ProcessProgram, ProgramProc
 from mir_commander.extensions.process.tree import walk
 from mir_commander.item import Item
 from tests.helpers import pump
+from tests.layouts import HEADER
+from tests.test_keys import key_event
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = Path(os.environ.get("MIRCMD_CHEMISTRY_EXTENSIONS", ROOT / "mircmd-chemistry-extensions"))
@@ -105,4 +108,31 @@ def test_a_program_draws_a_frame(qapp, extensions, program):
     pixels = struct.unpack_from(f"<{w * h}I", window.frame.view(offset, w * h * 4))
     assert len(set(pixels)) > 1  # something is drawn
     window.close_event()
+    ProgramProcess.stop_all()
+
+
+def test_an_edit_in_the_cartesian_editor_reaches_the_visualizer(qapp, extensions):
+    """Two processes on one node: the editor writes into it while the visualizer leases it for its scene."""
+    if not all(package.is_dir() for package in PROGRAMS.values()):
+        pytest.skip("build the packages: make package in cartesian-editor and molecular-visualizer")
+    programs = {p.path.name: p.package for p in extensions.get_programs()}
+    root = imported(extensions, FILES / "water.xyz")  # its children live while it does
+    item = coordinates(root)
+    editor = ProcessProgram(item=item, package=programs["cartesian-editor"])
+    visualizer = ProcessProgram(item=item, package=programs["molecular-visualizer"])
+    editor.node_changed_signal.connect(visualizer.node_changed_event)  # what the MDI area does
+    for window in (editor, visualizer):
+        window.view.resize(300, 200)
+        window.view.show()
+    assert pump(lambda: all(w.view.state == "running" and w.view.frame is not None for w in (editor, visualizer)), 60)
+    version = item.get_version()
+    # the first row is selected: typing starts an edit of its symbol, Enter commits it
+    for qt_key, text, code in ((Qt.Key.Key_C, "C", "KeyC"), (Qt.Key.Key_Return, "\r", "Enter")):
+        editor.view.keyPressEvent(key_event(qt_key, text, code))
+        pump(lambda: False, 0.3)  # frames of the editor
+    assert pump(lambda: item.get_version() == version + 1, 10)
+    assert struct.unpack_from("<3i", item.get_data(), HEADER.size) == (6, 1, 1)
+    assert pump(lambda: visualizer.view.inflight is None, 10) and visualizer.view.state == "running"
+    for window in (editor, visualizer):
+        window.close_event()
     ProgramProcess.stop_all()

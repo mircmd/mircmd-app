@@ -2,7 +2,7 @@
 
 ExtensionProcess starts the executable of a package with one end of a socket pair, says hello, logs its
 stdout and stderr, and answers the requests every kind of extension makes: `staging` (writable buffers),
-`node_data` (a lease of a node's bytes), `release`, `log`. The rest goes to the owner (an import, an
+`node_data` (a lease of a node's bytes, see locks.py), `release`, `log`. The rest goes to the owner (an import, an
 export, a program) through `on_message`; the owner answers requests with reply(). An error of the owner's
 handler (KeyError, TypeError, ValueError for invalid arguments) is the answer "invalid".
 
@@ -36,8 +36,9 @@ from PySide6.QtCore import QLocale, QObject, QTimer, Signal
 
 from mir_commander import __version__
 from mir_commander.extensions.process.channel import Channel, ChannelError, in_gui_thread, weak_method
+from mir_commander.extensions.process.locks import LOCKS
 from mir_commander.extensions.process.package import platform_key
-from mir_commander.node_data import ARENAS, NodeData, Segment
+from mir_commander.node_data import ARENAS, Segment
 
 if TYPE_CHECKING:
     from mir_commander.item import Item
@@ -100,7 +101,6 @@ class ExtensionProcess(QObject):
         self._requests: dict[int, tuple[Callable[[dict[str, Any]], None], float]] = {}
         self._sent_segments: set[int] = set()
         self._staging: dict[int, Segment] = {}
-        self._leases: dict[tuple[int, int], list[NodeData]] = collections.defaultdict(list)
         self._stderr: collections.deque[str] = collections.deque(maxlen=STDERR_LINES)
         self._ended_by_host = False
         self._done = False
@@ -198,7 +198,7 @@ class ExtensionProcess(QObject):
         self._requests.clear()
         self._unanswered.clear()
         self._set_busy(False)
-        self._leases.clear()
+        LOCKS.forget(self)
         if self._channel is not None:
             self._channel.close()
         reason = self._reason(code)
@@ -332,14 +332,21 @@ class ExtensionProcess(QObject):
         segments, self._staging = list(self._staging.values()), {}
         return segments
 
-    def lease(self, item: "Item") -> dict[str, Any]:
-        data = item.get_node_data()
-        self._leases[(item.get_id(), item.get_version())].append(data)
+    def grant_lease(self, request: dict[str, Any], item: "Item"):
+        """Answers `node_data`: now or, after another process's write, later than the request."""
+        data, version = item.get_node_data(), item.get_version()
         segment = data.segment
+        try:
+            if segment is not None:
+                self.send_segment(segment, writable=False)
+        except OSError as error:
+            self.reply_error(request, "failed", str(error))
+            return
+        LOCKS.lease(self, item.get_id(), version, data)
         if segment is None:
-            return {"seg": None, "offset": 0, "size": 0, "version": item.get_version()}
-        self.send_segment(segment, writable=False)
-        return {"seg": segment.id, "offset": data.offset, "size": data.size, "version": item.get_version()}
+            self.reply(request, seg=None, offset=0, size=0, version=version)
+        else:
+            self.reply(request, seg=segment.id, offset=data.offset, size=data.size, version=version)
 
 
 def _wait(popen: subprocess.Popen, on_exit: Callable[[int], None]):
@@ -412,15 +419,11 @@ def _node_data(process: ExtensionProcess, message: dict[str, Any]):
     if item is None:
         process.reply_error(message, "denied", f"node {message['node']} is not available")
         return
-    process.reply(message, **process.lease(item))
+    LOCKS.read(process, item, lambda: process.grant_lease(message, item))
 
 
 def _release(process: ExtensionProcess, message: dict[str, Any]):
-    leases = process._leases.get((message["node"], message["version"]))
-    if leases:
-        leases.pop()
-        if not leases:
-            del process._leases[(message["node"], message["version"])]
+    LOCKS.release(process, message["node"], message["version"])
 
 
 _COMMON: dict[str, Callable[[ExtensionProcess, dict[str, Any]], None]] = {

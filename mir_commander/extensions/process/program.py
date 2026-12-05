@@ -6,7 +6,8 @@
 - The program draws into a frame segment of the window: two frames, the window shows one while the program draws
   the other; a QImage over the segment shows it without a copy.
 - With the "project.write" capability the program changes nodes of its subtree through the host: the bytes come
-  from its staging buffer, the host writes them and notifies the other windows with the program's details.
+  from its staging buffer, the host writes them and notifies the other windows with the program's details. A write
+  into bytes other processes lease waits for their release (locks.py).
 - The host never interrupts a program: a window without an answer for a while says so and offers "Stop"; a
   stopped process leaves its last frame with "Restart" and "Close".
 """
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMdiSubWindow, QPushButton, Q
 
 from mir_commander.extensions.manifest import PROJECT_WRITE, Metadata, ProgramSection
 from mir_commander.extensions.process import tree
+from mir_commander.extensions.process.locks import LOCKS
 from mir_commander.extensions.process.process import EXIT_GRACE_S, ExtensionProcess
 from mir_commander.extensions.process.program_ui import ProgramUi
 from mir_commander.item import Item
@@ -289,10 +291,23 @@ class ProgramProcess:
         except PermissionError as error:
             process.reply_error(message, "denied", str(error))
             return
-        item.get_node_data().write(message["offset"], self._staged(process, message))  # ValueError: invalid
-        item.data_written()
-        self._dirty[item.get_id()] = (window, item)
-        process.reply(message, version=item.get_version())
+        offset = message["offset"]
+        item.get_node_data().check_write(offset, len(self._staged(process, message)))  # ValueError: invalid, at once
+
+        def apply():  # now, or after the leases of other processes
+            try:
+                item.get_node_data().write(offset, self._staged(process, message))
+            except ValueError as error:  # the buffer or the data changed while the write waited
+                process.reply_error(message, "invalid", str(error))
+                return
+            item.data_written()
+            self._dirty[item.get_id()] = (window, item)
+            process.reply(message, version=item.get_version())
+
+        def refuse():
+            process.reply_error(message, "busy", "the node is leased by another process, and this one holds leases")
+
+        LOCKS.write(process, item, apply, refuse)
 
     def _node_replace(self, process: ExtensionProcess, window: "ProcessProgram", message: dict[str, Any]):
         try:
@@ -301,7 +316,7 @@ class ProgramProcess:
             process.reply_error(message, "denied", str(error))
             return
         item.set_data(NodeData.from_bytes(self._staged(process, message)))
-        self._dirty.pop(item.get_id(), None)
+        self._end_writes(item.get_id())
         process.reply(message, version=item.get_version())
         window.node_changed_signal.emit(item.get_id(), message.get("details"))
 
@@ -311,13 +326,20 @@ class ProgramProcess:
         except PermissionError as error:
             logger.error("[%s] %s", self.package.metadata.id, error)
             return
-        self._dirty.pop(item.get_id(), None)
+        self._end_writes(item.get_id())
         window.node_changed_signal.emit(item.get_id(), message.get("details"))
 
     def _announce_writes(self):
         dirty, self._dirty = self._dirty, {}
         for node_id, (window, _) in dirty.items():
+            self._end_writes(node_id)
             window.node_changed_signal.emit(node_id, None)
+
+    def _end_writes(self, node_id: int):
+        """The program's writes into the node end: other processes may lease it again (locks.py)."""
+        self._dirty.pop(node_id, None)
+        if self._process is not None:
+            LOCKS.end(self._process, node_id)
 
     def _show_node(self, process: ExtensionProcess, window: "ProcessProgram", message: dict[str, Any]):
         try:

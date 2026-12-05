@@ -1,5 +1,6 @@
 """A test program. It paints its frames in a color from the first byte of its root's data and reacts to the actions
-of its panel and menu by their ids: write, nocommit, replace, empty, crash, hang, dialog, save, show, readonly, patch.
+of its panel and menu by their ids: write, nocommit, replace, empty, crash, hang, dialog, save, show, readonly, patch,
+hold and drop (a lease of the root kept until drop), read, holdwrite (a write while a lease of the child is kept).
 "save" writes the image to MIRCMD_TEST_IMAGE."""
 
 import json
@@ -30,6 +31,7 @@ MENU = [{"type": "action", "id": "go", "text": "Go", "shortcut": "Mod+G"}]
 
 ext = Extension()
 windows: dict[int, dict] = {}
+held: list[tuple[int, int]] = []  # leases kept by hold and holdwrite: node, version
 
 
 def notify(window, text):
@@ -42,35 +44,41 @@ def staged(data: bytes) -> int:
     return seg
 
 
+def write(window: int, node: int, byte: bytes) -> dict:
+    return ext.request(
+        {"type": "node_write", "window": window, "node": node, "offset": 0, "seg": staged(byte), "src": 0, "len": 1}
+    )
+
+
+def hold(node: int) -> bytes:
+    data, lease = ext.node_data(node)
+    held.append((node, lease["version"]))
+    return data
+
+
 def act(window: int, name: str):
     root = windows[window]["tree"]["id"]
     if name == "write":
-        reply = ext.request(
-            {
-                "type": "node_write",
-                "window": window,
-                "node": root,
-                "offset": 0,
-                "seg": staged(b"\x07"),
-                "src": 0,
-                "len": 1,
-            }
-        )
+        reply = write(window, root, b"\x07")
         if reply["ok"]:
             ext.send({"type": "node_commit", "window": window, "node": root, "details": {"action": "seven"}})
         notify(window, f"written {reply['ok']} {reply.get('version')}")
+    elif name == "hold":
+        notify(window, f"holding {hold(root)[0]}")
+    elif name == "drop":
+        while held:
+            node, version = held.pop()
+            ext.send({"type": "release", "node": node, "version": version})
+        notify(window, "dropped")
+    elif name == "read":
+        data, lease = ext.node_data(root)
+        ext.send({"type": "release", "node": root, "version": lease["version"]})
+        notify(window, f"read {data[0]}")
+    elif name == "holdwrite":
+        hold(windows[window]["tree"]["children"][0]["id"])
+        notify(window, f"holdwrite {write(window, root, b'\x05').get('error')}")
     elif name == "nocommit":
-        ext.request(
-            {
-                "type": "node_write",
-                "window": window,
-                "node": root,
-                "offset": 0,
-                "seg": staged(b"\x09"),
-                "src": 0,
-                "len": 1,
-            }
-        )
+        write(window, root, b"\x09")
         ext.send({"type": "log", "level": "info", "text": "a log does not end the writes"})
         notify(window, "after the write")
     elif name == "replace":
@@ -144,18 +152,7 @@ def act(window: int, name: str):
             }
         )
     elif name == "outside":
-        reply = ext.request(
-            {
-                "type": "node_write",
-                "window": window,
-                "node": 10**9,
-                "offset": 0,
-                "seg": staged(b"x"),
-                "src": 0,
-                "len": 1,
-            }
-        )
-        notify(window, f"outside {reply.get('error')}")
+        notify(window, f"outside {write(window, 10**9, b'x').get('error')}")
 
 
 while True:

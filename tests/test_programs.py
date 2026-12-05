@@ -136,6 +136,54 @@ def test_writes_without_a_commit_are_announced_anyway(package):
     assert window.changes == [(item.get_id(), None)] and bytes(item.get_data())[:1] == b"\x09"
 
 
+@pytest.fixture
+def three(qapp, tmp_path) -> Iterator[tuple[ProgramPackage, ProgramPackage, ProgramPackage]]:
+    """Three programs from the same script: three processes."""
+    for name in ("writer", "holder", "reader"):
+        make_package(tmp_path, "program", "program.py", SECTION, name=name)
+    extensions = ExtensionsManager()
+    extensions.load_extensions(tmp_path)
+    packages = {p.manifest.metadata.id: p.package for p in extensions.get_programs()}
+    yield packages["test:writer"], packages["test:holder"], packages["test:reader"]
+    ProgramProcess.stop_all()
+
+
+def test_a_write_waits_until_other_processes_release_the_node(three):
+    """Bytes under a lease do not change; a lease asked for meanwhile waits for the end of the write and sees it."""
+    item = node()
+    writer, holder, reader = (Window(item, package) for package in three)
+    holder.act("hold")
+    assert holder.wait_message("holding 128")
+    writer.act("write")
+    assert not pump(lambda: any("written" in m for m in writer.messages), 0.5)
+    assert bytes(item.get_data())[:1] == b"\x80"
+    reader.act("read")  # the reader holds no leases: it waits for the write
+    assert not pump(lambda: any("read" in m for m in reader.messages), 0.5)
+    holder.act("drop")
+    assert writer.wait_message("written True") and bytes(item.get_data())[:1] == b"\x07"
+    assert reader.wait_message("read 7")  # after the commit, the whole change
+
+
+def test_a_write_that_would_wait_while_its_process_holds_leases_is_busy(three):
+    item = node()
+    writer, holder, _ = (Window(item, package) for package in three)
+    holder.act("hold")
+    assert holder.wait_message("holding")
+    writer.act("holdwrite")
+    assert writer.wait_message("holdwrite busy") and bytes(item.get_data())[:1] == b"\x80"
+
+
+def test_the_leases_of_an_exited_process_hold_nothing_up(three):
+    item = node()
+    writer, holder, _ = (Window(item, package) for package in three)
+    holder.act("hold")
+    assert holder.wait_message("holding")
+    writer.act("write")
+    assert not pump(lambda: any("written" in m for m in writer.messages), 0.5)
+    holder.act("crash")
+    assert writer.wait_message("written True")
+
+
 def test_replace_and_insert(package):
     item = node()
     window = Window(item, package)

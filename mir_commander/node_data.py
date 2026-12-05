@@ -306,10 +306,14 @@ class NodeData:
         """The bytes, read-only, without a copy. Changes made in place are visible through it."""
         return memoryview(self)
 
+    def check_write(self, offset: int, length: int):
+        """ValueError if `length` bytes at `offset` are not inside the data."""
+        if not isinstance(offset, int) or offset < 0 or offset + length > self.size:
+            raise ValueError(f"write of {length} bytes at {offset} is outside {self.size} bytes")
+
     def write(self, offset: int, data: Buffer):
         view = memoryview(data).cast("B")
-        if offset < 0 or offset + len(view) > self.size:
-            raise ValueError(f"write of {len(view)} bytes at {offset} is outside {self.size} bytes")
+        self.check_write(offset, len(view))
         if self._arena is not None:
             start = self.offset + offset
             self._arena.map[start : start + len(view)] = view

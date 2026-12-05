@@ -2,13 +2,25 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, ClassVar, Self
+from typing import Annotated, Any, ClassVar, Self
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QLayout, QWidget
 
 from mir_commander.sdk.ui_dsl.bindings import BindCondition, Binding, Bindings, BindValue, sources
+
+
+class StrictModel(BaseModel):
+    """A part of a description: a field the host does not know is an error, so a typo or a description for a newer
+    host fails at once instead of being dropped (docs/extensions/README.md, "UI DSL")."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# An event reaches the program as "<id>:<action>": neither part contains ":", so the string splits at it.
+Id = Annotated[str, Field(min_length=1, pattern=r"^[^:]+$")]
+ActionName = Annotated[str, Field(pattern=r"^[^:]*$")]  # "": the event is not sent
 
 
 class Align(Enum):
@@ -56,8 +68,8 @@ class BuildContext:
         return model.read()
 
 
-class UiItem(BaseModel):
-    id: str = Field(..., min_length=1)
+class UiItem(StrictModel):
+    id: Id
 
     def children(self) -> list["UiItem"]:
         """The items inside this one, in the model."""

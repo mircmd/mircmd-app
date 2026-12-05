@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QVBoxLayou
 
 from mir_commander.sdk.ui_dsl.builder import Builder
 from mir_commander.sdk.ui_dsl.schema import Root
-from mir_commander.sdk.ui_dsl.widgets.base import Layout
+from mir_commander.sdk.ui_dsl.widgets.base import Id, Layout
 
 _BUTTONS = {
     "ok": QDialogButtonBox.StandardButton.Ok,
@@ -29,7 +29,7 @@ _BUTTONS = {
 
 
 class DialogConfig(Root):
-    id: str = Field(..., min_length=1)
+    id: Id
     title: str = ""
     buttons: list[Literal["ok", "cancel", "save", "close", "yes", "no"]] = Field(..., min_length=1)
     collect: list[str] = Field(default=[])

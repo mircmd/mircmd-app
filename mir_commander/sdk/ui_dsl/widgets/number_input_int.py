@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import Field
 from PySide6.QtWidgets import QSpinBox, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ValueWidget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ValueWidget
 
 
 class NumberInputInt(ValueWidget[QSpinBox]):
@@ -15,7 +15,7 @@ class NumberInputInt(ValueWidget[QSpinBox]):
     prefix: str = ""
     suffix: str = ""
 
-    on_change: str = ""
+    on_change: ActionName = ""
 
     def create(self, parent: QWidget | None) -> QSpinBox:
         widget = QSpinBox(parent=parent)

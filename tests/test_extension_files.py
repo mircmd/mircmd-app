@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from PySide6.QtCore import QLocale
 
+from mir_commander import __version__
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.file_importer import FileImporter
-from mir_commander.extensions.manifest import ExtensionType
 from mir_commander.extensions.process.package import platform_key
+from mir_commander.extensions.process.process import ExtensionProcess, locale
 from mir_commander.item import Item
 from mir_commander.node_data import ARENAS, NodeData
 from tests.helpers import make_package, pump
@@ -22,7 +24,6 @@ from tests.helpers import make_package, pump
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
 
 IMPORTER = {"file_importer": {"extensions": [".test"]}}
-IMPORTER_TYPE, EXPORTER_TYPE = ExtensionType.FILE_IMPORTER, ExtensionType.FILE_EXPORTER
 FORMATS = {
     "file_exporter": {
         "formats": [
@@ -81,8 +82,8 @@ def test_a_broken_package_does_not_stop_the_others(tmp_path, caplog):
     """Every package is loaded on its own: unreadable files of one are its error, not the end of the loading."""
     icons = tmp_path / "test" / "a_icons"
     icons.mkdir(parents=True)
-    metadata = "{id: test:icons, name: Icons, version: '1', publisher: test, description: ''}"
-    (icons / "manifest.yaml").write_text(f"type: icons\nprotocol: v1\nmetadata: {metadata}\n")
+    metadata = "{name: Icons, version: '1', publisher: test, description: ''}"
+    (icons / "manifest.yaml").write_text(f"type: icons\nprotocol: 1\nmin_host_version: 0.3.0\nmetadata: {metadata}\n")
     (icons / "extension.json").write_text("{broken")
     not_utf8 = tmp_path / "test" / "b_not_utf8"
     not_utf8.mkdir()
@@ -102,12 +103,31 @@ def test_an_executable_for_another_platform_only(tmp_path, caplog):
     assert f"no executable for {platform_key()}" in caplog.text
 
 
-def test_the_same_id_twice_is_an_error(tmp_path, caplog):
-    make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="one")
-    second = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="two")
-    (second / "manifest.yaml").write_text((second / "manifest.yaml").read_text().replace("test:two", "test:one"))
-    assert len(list(manager(tmp_path).get_file_importers())) == 1
-    assert "is loaded already" in caplog.text
+def test_the_id_comes_from_the_directories(tmp_path, caplog):
+    """<publisher>/<name>/ gives the id "<publisher>:<name>": it is not written in the manifest."""
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="good")
+    with_id = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="with_id")
+    manifest = with_id / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("metadata:\n", "metadata:\n  id: test:other\n"))
+    colon = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="col")
+    colon.rename(colon.parent / "a:b")
+    with caplog.at_level(logging.ERROR):
+        importers = list(manager(tmp_path).get_file_importers())
+    assert [e.manifest.metadata.id for e in importers] == ["test:good"]
+    assert "metadata.id is not written" in caplog.text and "':' separates the parts of the id" in caplog.text
+
+
+def test_a_package_for_a_newer_host_is_not_loaded(tmp_path, caplog):
+    newer = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="newer")
+    manifest = newer / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("min_host_version: 0.3.0", "min_host_version: 99.0.0"))
+    missing = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="missing")
+    manifest = missing / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("min_host_version: 0.3.0\n", ""))
+    with caplog.at_level(logging.ERROR):
+        assert list(manager(tmp_path).get_file_importers()) == []
+    assert f"needs Mir Commander 99.0.0 or newer, this is {__version__}" in caplog.text
+    assert "min_host_version" in caplog.text
 
 
 def test_unknown_fields_and_capabilities(tmp_path, caplog):
@@ -152,26 +172,12 @@ def test_reload_tells_changed_and_removed(tmp_path):
         if path.is_file():
             path.unlink()
     extensions.reload()
-    assert calls[-1] == ({(IMPORTER_TYPE, "test:importer")}, {(EXPORTER_TYPE, "test:exporter")})
+    assert calls[-1] == ({"test:importer"}, {"test:exporter"})
     (importer / "data.txt").write_text("a resource")  # any file of the package counts, not only the executable
     extensions.reload()
-    assert calls[-1] == ({(IMPORTER_TYPE, "test:importer")}, set())
+    assert calls[-1] == ({"test:importer"}, set())
 
 
-def test_one_id_in_two_types_is_two_extensions_at_a_reload(tmp_path):
-    importer = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="same")
-    exporter = make_package(tmp_path, "file_exporter", "exporter.py", FORMATS, name="same_too")
-    manifest = exporter / "manifest.yaml"
-    manifest.write_text(manifest.read_text().replace("test:same_too", "test:same"))
-    extensions = manager(tmp_path)
-    calls: list = []
-    extensions.reload_callbacks.append(lambda changed, removed: calls.append((changed, removed)))
-    (importer / "data.txt").write_text("changed")
-    extensions.reload()
-    assert calls == [({(IMPORTER_TYPE, "test:same")}, set())]
-
-
-# --- import -------------------------------------------------------------------------------------------------
 def test_import_builds_nodes_from_the_buffers_without_a_copy(qapp, tmp_path):
     make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
     root, error, messages = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "a.test", "NODES 300\n"))
@@ -229,6 +235,34 @@ def test_a_file_name_that_cannot_be_sent_is_an_error(qapp, tmp_path):
     make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
     root, error, _ = run_import(FileImporter(manager(tmp_path)), tmp_path / "\udcff.test")
     assert root is None and "the import request cannot be encoded" in error
+
+
+def test_the_process_gets_the_users_environment_without_the_hosts_packaging(qapp, tmp_path, monkeypatch):
+    for name in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "PYTHONPATH", "MIRCMD_TEST_KEPT"):
+        monkeypatch.setenv(name, "/somewhere")
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    _, _, messages = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "env.test", "ENV\n"))
+    assert messages == ["MIRCMD_IPC_FD MIRCMD_TEST_KEPT"]
+
+
+def test_unknown_and_denied_messages(qapp, tmp_path):
+    """A message the protocol does not have is "unknown"; one of another kind of extension is "denied"."""
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    _, _, messages = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "u.test", "UNKNOWN\n"))
+    assert messages == ["unknown denied"]
+
+
+def test_hello_names_the_host_and_takes_the_features_of_the_extension(qapp, monkeypatch):
+    process = ExtensionProcess("test:x", Path("/bin/true"), "file_importer", Path("/"), 1)
+    monkeypatch.setattr(process, "send", lambda message, fd=None: True)  # no channel: nothing is started
+    QLocale.setDefault(QLocale("ru_RU"))
+    try:
+        assert locale() == "ru-RU"
+    finally:
+        QLocale.setDefault(QLocale.c())
+    assert locale() == "en-US"  # the C locale of Qt
+    process._on_message({"type": "hello", "protocol": 1, "sdk": "test", "features": ["theme", 7]})
+    assert process.features == {"theme"} and not process._failure
 
 
 def test_an_import_is_cancelled(qapp, tmp_path):

@@ -31,7 +31,6 @@ class _MdiProgramWindow(QMdiSubWindow):
         item: QStandardItem,
         program_control_panel_dock: None | ProgramControlPanelDock,
         parent: QWidget,
-        kwargs: dict[str, Any],
     ):
         _MdiProgramWindow._id_counter += 1
         self._id = _MdiProgramWindow._id_counter
@@ -39,9 +38,7 @@ class _MdiProgramWindow(QMdiSubWindow):
         self._program_id = program_id
 
         self.program = (
-            cast("Application", QApplication.instance())
-            .program.get_program(program_id)
-            .program_cls(item=item, **kwargs)
+            cast("Application", QApplication.instance()).program.get_program(program_id).program_cls(item=item)
         )
         self.program_control_panel_dock = program_control_panel_dock
 
@@ -187,7 +184,7 @@ class MdiArea(QMdiArea):
         if window.program_control_panel_dock is not None and w is not None and w.id == window.id:
             window.program_control_panel_dock.control_panel.program_activated(window.program)
 
-    def open_program(self, item: QStandardItem, program_id: str, kwargs: dict[str, Any]):
+    def open_program(self, item: QStandardItem, program_id: str):
         for window in self.subWindowList():
             # checking if program for this item already opened
             if window.program_id == program_id and window.program.item == item:
@@ -205,7 +202,6 @@ class MdiArea(QMdiArea):
                 item=item,
                 program_control_panel_dock=program_control_panel_dock,
                 parent=self,
-                kwargs=kwargs,
             )
             self.addSubWindow(window)
             window.program.node_changed_signal.connect(

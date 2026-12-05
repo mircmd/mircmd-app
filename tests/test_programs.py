@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QKeyEvent, QWheelEvent
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from mir_commander.extensions.extensions_manager import ExtensionsManager
@@ -17,6 +17,7 @@ from mir_commander.extensions.process.control_panel import ProcessControlPanel
 from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage, ProgramProcess
 from mir_commander.item import Item
 from tests.helpers import make_package, pump
+from tests.test_keys import key_event
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
 
@@ -36,8 +37,8 @@ def package(qapp, tmp_path) -> Iterator[ProgramPackage]:
 class Window:
     """A program window as the MDI area holds it, with what it reports."""
 
-    def __init__(self, item: Item, package: ProgramPackage, **args: Any):
-        self.program = ProcessProgram(item=item, package=package, **args)
+    def __init__(self, item: Item, package: ProgramPackage):
+        self.program = ProcessProgram(item=item, package=package)
         self.messages: list[str] = []
         self.changes: list[tuple[int, Any]] = []
         self.program.send_message_signal.connect(lambda _channel, text: self.messages.append(text))
@@ -95,6 +96,23 @@ def test_a_closed_window_frees_its_frame_and_the_program_hears_nothing_more_of_i
     first.close()
     second.close()
     assert pump(lambda: not process.running) and ProgramProcess.running == {}  # the last window stops it
+
+
+def test_a_window_closed_while_its_frame_is_drawn(package):
+    """close_window is a request: the program may still read the nodes of the window for the frame it is drawing."""
+    for _ in range(5):
+        first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
+        second.view.request_render()  # a frame in flight: the program reads the window's root for it
+        second.close()
+        assert not pump(lambda first=first: first.view.state != "running", 0.5)
+        first.close()
+
+
+def test_empty_data_replace_a_node(package):
+    item = node()
+    window = Window(item, package)
+    window.act("empty")
+    assert window.wait_message("emptied True None") and item.get_node_data().size == 0
 
 
 def test_a_write_is_seen_by_the_other_windows(package):
@@ -166,10 +184,11 @@ def test_the_control_panel_and_the_menu(package):
     assert action.text() == "Go" and action.shortcut().toString() == "Ctrl+G"  # Mod: Cmd on macOS, Ctrl elsewhere
 
 
-def test_dialog_image_title_and_keys(package, tmp_path):
+def test_dialog_image_title_and_keys(package, tmp_path, monkeypatch):
     image = tmp_path / "image.png"
+    monkeypatch.setenv("MIRCMD_TEST_IMAGE", str(image))  # the process inherits the environment
     item = node()
-    window = Window(item, package, image=str(image))
+    window = Window(item, package)
     window.act("dialog")
     assert pump(lambda: window.program.ui._dialog is not None)
     window.act("save")
@@ -187,13 +206,14 @@ def test_dialog_image_title_and_keys(package, tmp_path):
     window.act("show")
     assert pump(lambda: titles == ["root/child"]) and window.program.get_title() == "root/child"
 
-    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.ShiftModifier, "A")
+    event = key_event(Qt.Key.Key_A, "A", "KeyA", Qt.KeyboardModifier.ShiftModifier)
     window.view.keyPressEvent(event)
     assert window.wait_message("key A KeyA ['shift']")
 
 
-def test_an_image_that_cannot_be_written_is_an_error(package, tmp_path):
-    window = Window(node(), package, image=str(tmp_path / "missing" / "image.png"))
+def test_an_image_that_cannot_be_written_is_an_error(package, tmp_path, monkeypatch):
+    monkeypatch.setenv("MIRCMD_TEST_IMAGE", str(tmp_path / "missing" / "image.png"))
+    window = Window(node(), package)
     window.act("save")
     assert window.wait_message("saved None failed")  # the program tells the user, the host only logs it
 
@@ -203,7 +223,8 @@ def test_waiting_for_the_answer_of_the_user_is_not_a_hang(package, tmp_path, mon
     monkeypatch.setattr(process_module, "BUSY_AFTER_MS", 200)
     image = tmp_path / "image.png"
     image.write_bytes(b"old")
-    window = Window(node(), package, image=str(image))
+    monkeypatch.setenv("MIRCMD_TEST_IMAGE", str(image))
+    window = Window(node(), package)
     window.act("save")
     assert pump(lambda: any(b.isVisible() for b in window.view.findChildren(QMessageBox)))
     window.view.request_render()  # the program answers it only after the host has answered the program
@@ -228,7 +249,7 @@ def test_wheel_pixels_are_physical_like_the_coordinates(package):
 
 @pytest.mark.parametrize(
     "hello, reason",
-    [("protocol2", "speaks protocol 2, Mir Commander speaks 1"), ("late", "sent log before hello")],
+    [("protocol2", "speaks protocol 2, its package says 1"), ("late", "sent log before hello")],
 )
 def test_a_wrong_start_is_shown_with_its_reason(qapp, tmp_path, monkeypatch, hello, reason):
     monkeypatch.setenv("MIRCMD_TEST_HELLO", hello)  # the process inherits the environment

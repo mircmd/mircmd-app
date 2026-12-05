@@ -146,8 +146,9 @@ class ImportJob(QObject):
             return
         extension = self._importers.pop(0)
         self._nodes, self._result, self._messages = _ImportedNodes(), None, []
+        manifest = extension.manifest
         process = ExtensionProcess(
-            extension.manifest.metadata.id, extension.executable, "file_importer", extension.path
+            manifest.metadata.id, extension.executable, "file_importer", extension.path, manifest.protocol
         )
         process.on_message = self._on_message
         process.finished.connect(self._on_finished)
@@ -172,7 +173,7 @@ class ImportJob(QObject):
         elif kind == "progress":
             self.progress.emit(message.get("fraction"), str(message.get("text", "")))
         else:
-            process.reply_error(message, "denied", f"an importer cannot send {kind}")
+            process.refuse(message)
 
     def _on_reply(self, reply: dict[str, Any]):
         assert self._process is not None
@@ -223,8 +224,9 @@ class ExportJob(QObject):
             os.close(fd)
             self._temporary = Path(name)
             os.chmod(name, _file_mode(self.path))  # mkstemp makes the file private (0600)
+            extension, manifest = self._extension, self._extension.manifest
             process = ExtensionProcess(
-                self._extension.manifest.metadata.id, self._extension.executable, "file_exporter", self._extension.path
+                manifest.metadata.id, extension.executable, "file_exporter", extension.path, manifest.protocol
             )
             process.find_node = lambda node_id: tree.find(self._item, node_id)
             process.on_message = self._on_message
@@ -255,7 +257,7 @@ class ExportJob(QObject):
         elif message["type"] == "notify":
             logger.info("[%s] %s", self._process.extension_id, message["text"])
         else:
-            self._process.reply_error(message, "denied", f"an exporter cannot send {message['type']}")
+            self._process.refuse(message)
 
     def _on_reply(self, reply: dict[str, Any]):
         assert self._process is not None

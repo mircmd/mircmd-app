@@ -8,22 +8,23 @@ menu is open, until the menu is discarded (discard_menu).
 from collections.abc import Callable, Iterator
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter, field_validator
+from pydantic import Field, TypeAdapter, field_validator
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QWidget
 
 from mir_commander.sdk.keys import shortcut_sequence
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, Id, StrictModel
 
 
-class MenuAction(BaseModel):
+class MenuAction(StrictModel):
     type: Literal["action"]
-    id: str = Field(..., min_length=1)
+    id: Id
     text: str = Field(..., min_length=1)
     shortcut: str = ""
     status_tip: str = ""
     enabled: bool = True
-    on_trigger: str = "trigger"
+    on_trigger: ActionName = "trigger"
 
     @field_validator("shortcut")
     @classmethod
@@ -32,11 +33,11 @@ class MenuAction(BaseModel):
         return shortcut
 
 
-class MenuSeparator(BaseModel):
+class MenuSeparator(StrictModel):
     type: Literal["separator"]
 
 
-class Submenu(BaseModel):
+class Submenu(StrictModel):
     type: Literal["menu"]
     text: str = Field(..., min_length=1)
     items: list["MenuItem"]

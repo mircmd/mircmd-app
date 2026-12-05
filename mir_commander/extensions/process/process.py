@@ -11,7 +11,11 @@ process "busy", which the owner shows; only the user stops it (stop() or kill())
 host's answer to its own request (the user is asked something) is not busy.
 
 The first message of the process is its hello; another first message or another protocol version ends the
-process, and the reason is what the owner shows.
+process, and the reason is what the owner shows. Both hellos carry the features their side supports: a feature
+added to the protocol later is used only when both sides name it.
+
+The process gets the environment of the user without the variables of the host's packaging (libraries and
+plugins of a bundled application would be loaded instead of the system's).
 """
 
 import collections
@@ -30,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 import shiboken6
 from PySide6.QtCore import QLocale, QObject, QTimer, Signal
 
+from mir_commander import __version__
 from mir_commander.extensions.process.channel import Channel, ChannelError, in_gui_thread, weak_method
 from mir_commander.extensions.process.package import platform_key
 from mir_commander.node_data import ARENAS, NodeData, Segment
@@ -39,10 +44,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PROTOCOL = 1
 BUSY_AFTER_MS = 2000
 EXIT_GRACE_S = 0.5  # at the exit of the application, the time processes have to end by themselves
 STDERR_LINES = 20  # kept for the reason of a crash
+HOST_FEATURES: frozenset[str] = frozenset()  # additions to protocol 1 the host supports; none yet
+# The messages of the protocol a process may send; one of them from the wrong kind of extension is "denied",
+# any other is "unknown".
+MESSAGES_FROM_PROCESS = frozenset(
+    {
+        "hello", "log", "notify", "progress", "staging", "release_staging", "node_data", "release", "node_add",
+        "node_write", "node_replace", "node_commit", "show_node", "panel_patch", "dialog", "dialog_patch",
+        "message_box", "save_image", "reply",
+    }
+)  # fmt: skip
+# Variables of the host's packaging that would make an extension load the host's libraries or plugins.
+_PACKAGING_VARIABLES = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH")
+_PACKAGING_PREFIXES = ("QT_", "PYTHON")
 
 
 class _SegmentEvents(QObject):
@@ -70,12 +87,14 @@ class ExtensionProcess(QObject):
 
     _ids = itertools.count(1)
 
-    def __init__(self, extension_id: str, executable: Path, kind: str, package: Path):
+    def __init__(self, extension_id: str, executable: Path, kind: str, package: Path, protocol: int):
         super().__init__()
         self.extension_id = extension_id
         self._executable = executable
         self._kind = kind
         self._package = package
+        self._protocol = protocol  # the version in the package's manifest
+        self.features: frozenset[str] = frozenset()  # what the process supports, from its hello
         self._channel: Channel | None = None
         self._popen: subprocess.Popen | None = None
         self._requests: dict[int, tuple[Callable[[dict[str, Any]], None], float]] = {}
@@ -94,9 +113,7 @@ class ExtensionProcess(QObject):
         # Which nodes the process may read: set by the owner, a function from an id to the node or None.
         self.find_node: Callable[[int], Item | None] = lambda node_id: None
         # The owner's handler of the other messages, requests among them.
-        self.on_message: Callable[[dict[str, Any]], None] = lambda message: self.reply_error(
-            message, "unknown", f"{kind} extensions cannot send {message['type']}"
-        )
+        self.on_message: Callable[[dict[str, Any]], None] = self.refuse
         SEGMENT_EVENTS.closed.connect(self.drop_segment)
 
     # --- lifecycle --------------------------------------------------------------------------------------
@@ -104,11 +121,10 @@ class ExtensionProcess(QObject):
         """Starts the process; raises OSError if it cannot be started."""
         host_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            env = dict(os.environ, MIRCMD_IPC_FD=str(child_end.fileno()))
             self._popen = subprocess.Popen(
                 [str(self._executable)],
                 cwd=self._package,
-                env=env,
+                env=_environment(child_end.fileno()),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -133,10 +149,8 @@ class ExtensionProcess(QObject):
             ).start()
         on_exit = weak_method(self, "_on_exit")
         threading.Thread(target=_wait, args=(self._popen, on_exit), name=f"ext-wait-{name}", daemon=True).start()
-        locale = QLocale().name()
-        self.send(
-            {"type": "hello", "protocol": PROTOCOL, "kind": self._kind, "platform": platform_key(), "locale": locale}
-        )
+        hello = {"type": "hello", "protocol": self._protocol, "host": __version__, "kind": self._kind}
+        self.send({**hello, "platform": platform_key(), "locale": locale(), "features": sorted(HOST_FEATURES)})
         self._busy_timer.start()
 
     def stop(self):
@@ -227,6 +241,13 @@ class ExtensionProcess(QObject):
             del self._requests[request_id]
             reply = {"type": "reply", "re": request_id, "ok": False, "error": "failed"}
             in_gui_thread(callback, {**reply, "text": f"the {message['type']} request cannot be encoded"})
+
+    def refuse(self, message: dict[str, Any]):
+        """The answer to a message the owner does not take: "denied" for a message of the protocol this kind of
+        extension may not send, "unknown" for one the protocol does not have."""
+        kind = message["type"]
+        error = "denied" if kind in MESSAGES_FROM_PROCESS else "unknown"
+        self.reply_error(message, error, f"{self._kind} extensions cannot send {kind}")
 
     def reply(self, request: dict[str, Any], **data: Any):
         self._reply(request, {"ok": True, **data})
@@ -333,11 +354,30 @@ def _log_output(stream, level: int, name: str, kept: collections.deque[str] | No
         logger.log(level, "[%s] %s", name, line)
 
 
+def locale() -> str:
+    """The language of the interface as BCP 47, "ru-RU": Qt names it "ru_RU", and its C locale is English."""
+    name = QLocale().name()
+    return "en-US" if name == "C" else name.replace("_", "-")
+
+
+def _environment(ipc_fd: int) -> dict[str, str]:
+    """The environment of a process: the user's one without the host's packaging, plus the channel."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in _PACKAGING_VARIABLES and not name.startswith(_PACKAGING_PREFIXES)
+    }
+    return {**env, "MIRCMD_IPC_FD": str(ipc_fd)}
+
+
 def _hello(process: ExtensionProcess, message: dict[str, Any]):
     process._greeted = True
-    if message.get("protocol") != PROTOCOL:
-        process.fail(f"the extension speaks protocol {message.get('protocol')}, Mir Commander speaks {PROTOCOL}")
+    if message.get("protocol") != process._protocol:
+        process.fail(f"the extension speaks protocol {message.get('protocol')}, its package says {process._protocol}")
         return
+    features = message.get("features")
+    if isinstance(features, list):
+        process.features = frozenset(name for name in features if isinstance(name, str))
     logger.debug("[%s] started, SDK %s", process.extension_id, message.get("sdk"))
 
 

@@ -2,18 +2,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QWidget
 
 from mir_commander.sdk.ui_dsl.bindings import BindValue
 from mir_commander.sdk.ui_dsl.schema import Root
-from mir_commander.sdk.ui_dsl.widgets.base import BuildContext, ContentWidget, UiItem, ValueWidget, Widget
+from mir_commander.sdk.ui_dsl.widgets.base import BuildContext, ContentWidget, StrictModel, UiItem, ValueWidget, Widget
 from mir_commander.sdk.ui_dsl.widgets.table import TableOp
 from mir_commander.sdk.ui_dsl.widgets.tree import TreeOp
 
 
-class SetOp(BaseModel):
+class SetOp(StrictModel):
     op: Literal["set"]
     id: str
     props: dict[str, Any]

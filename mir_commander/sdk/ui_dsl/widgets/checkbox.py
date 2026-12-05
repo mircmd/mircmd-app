@@ -4,7 +4,7 @@ from typing import Any, ClassVar, Literal
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ValueWidget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ValueWidget
 
 
 class CheckState(Enum):
@@ -27,7 +27,7 @@ class Checkbox(ValueWidget[QCheckBox]):
     state: CheckState
     text: str = ""
 
-    on_change: str = ""
+    on_change: ActionName = ""
 
     value_prop: ClassVar[str | None] = "state"
 

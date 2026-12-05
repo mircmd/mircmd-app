@@ -98,7 +98,7 @@ TEST_STAND = {
                             "align": "center",
                         },
                         # Label: align, wrap and link
-                        {"item": {"type": "label", "id": "labels_header", "text": "<b>Labels</b>"}},
+                        {"item": {"type": "label", "id": "labels_header", "text": "<b>Labels</b>", "format": "rich"}},
                         {
                             "item": {
                                 "type": "grid_layout",
@@ -148,6 +148,7 @@ TEST_STAND = {
                                             "type": "label",
                                             "id": "label_link",
                                             "text": 'Label with a <a href="details">link</a>',
+                                            "format": "rich",
                                             "on_link": "stand.link",
                                         },
                                         "row": 2,
@@ -324,8 +325,8 @@ TEST_STAND = {
                                             "min_value": 0.0,
                                             "max_value": 10.0,
                                             "value": 2.5,
-                                            "factor": 10,
-                                            "tracking": True,
+                                            "decimals": 1,
+                                            "while_dragging": True,
                                             "on_change": "stand.bind_slider",
                                             "bind": {"value": {"from": "bind_input"}},
                                         },
@@ -409,7 +410,7 @@ TEST_STAND = {
                                             "min_value": -50,
                                             "max_value": 50,
                                             "value": 0,
-                                            "tracking": True,
+                                            "while_dragging": True,
                                             "on_change": "stand.slider",
                                         },
                                         "row": 1,

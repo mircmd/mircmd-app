@@ -1,9 +1,9 @@
 from collections.abc import Iterator
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
-from mir_commander.sdk.ui_dsl.widgets.base import UiItem, Widget
+from mir_commander.sdk.ui_dsl.widgets.base import StrictModel, UiItem, Widget
 from mir_commander.sdk.ui_dsl.widgets.button import Button
 from mir_commander.sdk.ui_dsl.widgets.checkbox import Checkbox
 from mir_commander.sdk.ui_dsl.widgets.color_picker import ColorPicker
@@ -56,7 +56,7 @@ def _walk(item: UiItem) -> Iterator[UiItem]:
         yield from _walk(child)
 
 
-class Root(BaseModel):
+class Root(StrictModel):
     item: ITEMS = Field(..., discriminator="type")
 
     def items(self) -> Iterator[UiItem]:

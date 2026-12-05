@@ -25,7 +25,8 @@ def pump(condition, seconds: float = 10.0) -> bool:
 
 
 def make_package(root: Path, kind: str, script: str, sections: dict[str, Any] | None = None, name: str = "") -> Path:
-    """A package in root/test/<name> whose executable runs tests/extensions/<script> with this Python."""
+    """A package in root/test/<name> (its id: "test:<name>") whose executable runs tests/extensions/<script> with
+    this Python."""
     name = name or Path(script).stem
     package = root / "test" / name
     executable = package / "bin" / platform_key() / name
@@ -34,9 +35,9 @@ def make_package(root: Path, kind: str, script: str, sections: dict[str, Any] | 
     executable.chmod(0o755)
     manifest = {
         "type": kind,
-        "protocol": "v1",
+        "protocol": 1,
+        "min_host_version": "0.3.0",
         "metadata": {
-            "id": f"test:{name}",
             "name": name.title(),
             "version": "1",
             "publisher": "test",

@@ -44,7 +44,8 @@ def extension(extension_id="test", formats=None):
     manifest = ExtensionManifest.model_validate(
         {
             "type": "file_exporter",
-            "protocol": "v1",
+            "protocol": 1,
+            "min_host_version": "0.3.0",
             "metadata": {
                 "id": extension_id,
                 "name": extension_id,

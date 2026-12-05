@@ -1,5 +1,6 @@
 """A test importer. The first line of the file says what to do: NODES <n>, NOTMINE, ERROR, CRASH, HANG, BADNODE, BIG,
-RELEASE (releases the buffer of its node, which only programs may do)."""
+RELEASE (releases the buffer of its node, which only programs may do), ENV (tells which variables it got),
+UNKNOWN (sends requests the host does not take)."""
 
 import os
 import sys
@@ -28,6 +29,15 @@ elif command[0] == "BADNODE":
         {"type": "node_add", "parent": None, "name": "r", "node_type": "test:root", "seg": seg, "offset": 3, "size": 4}
     )
     ext.reply_error(request, "failed", f"{reply['error']}: {reply['text']}")
+elif command[0] == "ENV":
+    names = ["MIRCMD_IPC_FD", "MIRCMD_TEST_KEPT", "LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "PYTHONPATH"]
+    ext.send({"type": "notify", "channel": "console", "text": " ".join(n for n in names if n in os.environ)})
+    ext.reply(request, result="not_mine")
+elif command[0] == "UNKNOWN":
+    unknown = ext.request({"type": "teleport"})
+    denied = ext.request({"type": "node_write", "window": 1, "node": 1, "offset": 0, "seg": 1, "src": 0, "len": 1})
+    ext.send({"type": "notify", "channel": "console", "text": f"{unknown['error']} {denied['error']}"})
+    ext.reply(request, result="not_mine")
 elif command[0] == "RELEASE":
     seg, buffer = ext.staging(1 << 16)
     buffer[:4] = b"kept"

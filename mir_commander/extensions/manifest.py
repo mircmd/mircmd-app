@@ -1,7 +1,7 @@
 """manifest.yaml of an extension package (docs/extensions/README.md, "Пакет и манифест")."""
 
 from enum import Enum
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -12,17 +12,13 @@ CAPABILITIES = {PROJECT_WRITE}
 class Metadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str
+    # "<publisher>:<name>" of the directories the package lies in; set by the host, not written in the file.
+    id: str = ""
     name: str
     version: str
+    # Who made the package, in any words, as the list of extensions shows it: "Mir Commander Team".
     publisher: str
     description: str
-
-
-class ExtensionProtocol(str, Enum):
-    # Extensions are processes started from the package's executables; node data in shared memory is mapped
-    # read-only into them, the interface outside a program's window is described with UI DSL.
-    V1 = "v1"
 
 
 class ExtensionType(str, Enum):
@@ -76,7 +72,10 @@ class ExtensionManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: ExtensionType
-    protocol: ExtensionProtocol
+    # The version of the protocol the package speaks (docs/extensions/README.md): the host speaks it to the process.
+    protocol: Literal[1]
+    # The oldest Mir Commander that has everything the package uses; an older one does not load it.
+    min_host_version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
     metadata: Metadata
     # The executable for each platform ("macos-arm64": "bin/macos-arm64/name"), a path in the package.
     executable: dict[str, str] = Field(default_factory=dict)
@@ -96,3 +95,8 @@ class ExtensionManifest(BaseModel):
         if (self.type is ExtensionType.ICONS) == bool(self.executable):
             raise ValueError("icons have no executable" if self.executable else "the executable is missing")
         return self
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    """A version "0.3.0" as numbers, for comparing: "0.10.0" is newer than "0.9.0"."""
+    return tuple(int(part) for part in version.split("."))

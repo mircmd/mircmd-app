@@ -1,11 +1,11 @@
 from collections.abc import Callable
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from PySide6.QtGui import QKeyEvent, Qt
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ContentWidget, check_insert, check_range
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ContentWidget, StrictModel, check_insert, check_range
 
 _EDIT_TRIGGERS = (
     QAbstractItemView.EditTrigger.DoubleClicked
@@ -14,7 +14,7 @@ _EDIT_TRIGGERS = (
 )
 
 
-class InsertRows(BaseModel):
+class InsertRows(StrictModel):
     op: Literal["insert_rows"]
     id: str
     # Omitted: the rows are added at the end.
@@ -22,14 +22,14 @@ class InsertRows(BaseModel):
     rows: list[list[str]] = Field(..., min_length=1)
 
 
-class RemoveRows(BaseModel):
+class RemoveRows(StrictModel):
     op: Literal["remove_rows"]
     id: str
     index: int = Field(..., ge=0)
     count: int = Field(default=1, ge=1)
 
 
-class SetRows(BaseModel):
+class SetRows(StrictModel):
     """Replaces the rows starting at index."""
 
     op: Literal["set_rows"]
@@ -38,13 +38,13 @@ class SetRows(BaseModel):
     rows: list[list[str]] = Field(..., min_length=1)
 
 
-class NewColumn(BaseModel):
+class NewColumn(StrictModel):
     header: str = ""
     # One cell per row from the first; the cells of the remaining rows are empty.
     cells: list[str] = Field(default=[])
 
 
-class InsertColumns(BaseModel):
+class InsertColumns(StrictModel):
     op: Literal["insert_columns"]
     id: str
     # Omitted: the columns are added at the end.
@@ -52,20 +52,20 @@ class InsertColumns(BaseModel):
     columns: list[NewColumn] = Field(..., min_length=1)
 
 
-class RemoveColumns(BaseModel):
+class RemoveColumns(StrictModel):
     op: Literal["remove_columns"]
     id: str
     index: int = Field(..., ge=0)
     count: int = Field(default=1, ge=1)
 
 
-class ColumnChange(BaseModel):
+class ColumnChange(StrictModel):
     # Omitted: the header or the cells stay as they are.
     header: str | None = None
     cells: list[str] | None = None
 
 
-class SetColumns(BaseModel):
+class SetColumns(StrictModel):
     """Changes the columns starting at index."""
 
     op: Literal["set_columns"]
@@ -121,8 +121,8 @@ class Table(ContentWidget[TableWidget, TableOp, int]):
     vertical_headers_visible: bool = False
     editable: bool = False
 
-    on_rows_delete: str = ""
-    on_cell_change: str = ""
+    on_rows_delete: ActionName = ""
+    on_cell_change: ActionName = ""
 
     def create(self, parent: QWidget | None) -> TableWidget:
         widget = TableWidget(on_rows_delete=lambda rows: self.emit(self.on_rows_delete, rows), parent=parent)

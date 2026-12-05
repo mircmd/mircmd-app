@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import Field
 from PySide6.QtWidgets import QDoubleSpinBox, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ValueWidget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ValueWidget
 
 
 class NumberInputFloat(ValueWidget[QDoubleSpinBox]):
@@ -16,7 +16,7 @@ class NumberInputFloat(ValueWidget[QDoubleSpinBox]):
     prefix: str = ""
     suffix: str = ""
 
-    on_change: str = ""
+    on_change: ActionName = ""
 
     def create(self, parent: QWidget | None) -> QDoubleSpinBox:
         widget = QDoubleSpinBox(parent=parent)

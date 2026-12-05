@@ -4,7 +4,7 @@ from pydantic import Field
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ValueWidget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ValueWidget
 from mir_commander.sdk.widgets import ColorButton as ColorButtonWidget
 
 
@@ -20,7 +20,7 @@ class ColorPicker(ValueWidget[ColorButtonWidget]):
     a: int = Field(default=255, ge=0, le=255)
     alpha: bool = Field(default=False)
 
-    on_change: str = ""
+    on_change: ActionName = ""
 
     # Several properties hold the color.
     value_prop: ClassVar[str | None] = None

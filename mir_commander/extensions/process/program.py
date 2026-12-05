@@ -59,6 +59,7 @@ class ProgramPackage:
     root: Path
     executable: Path
     section: ProgramSection
+    protocol: int  # the version of the protocol in the manifest
 
     @property
     def writable(self) -> bool:
@@ -104,6 +105,8 @@ class ProgramProcess:
         self.windows: dict[int, ProcessProgram] = {}
         self._process: ExtensionProcess | None = None
         self._dirty: dict[int, tuple[ProcessProgram, Item]] = {}  # written without node_commit, by node id
+        # Windows the program has not yet answered close_window for: it may still read their nodes for a frame.
+        self._closing: dict[int, ProcessProgram] = {}
         self._restart_when_stopped = False
 
     # --- lifecycle --------------------------------------------------------------------------------------
@@ -113,16 +116,24 @@ class ProgramProcess:
             self._open(window)
 
     def close_window(self, window: "ProcessProgram"):
+        """close_window is a request: until the program answers it, it may still draw a frame of the window and read
+        its nodes. Then the frame segment is dropped and, after the last window, the channel closed."""
         if self.windows.pop(window.window_id, None) is None:
             return
-        if self._process is not None:
-            self._process.send({"type": "close_window", "window": window.window_id})
-            self._process.drop_segment(window.frame.id)
-        if not self.windows:
-            if self._process is not None:
-                self._process.stop()
-            if ProgramProcess.running.get(self.package.metadata.id) is self:
-                del ProgramProcess.running[self.package.metadata.id]
+        if not self.windows and ProgramProcess.running.get(self.package.metadata.id) is self:
+            del ProgramProcess.running[self.package.metadata.id]
+        process = self._process
+        if process is None:
+            return
+        self._closing[window.window_id] = window
+
+        def closed(_reply: dict[str, Any]):
+            self._closing.pop(window.window_id, None)
+            process.drop_segment(window.frame.id)
+            if not self.windows and not self._closing:
+                process.stop()
+
+        self.request({"type": "close_window", "window": window.window_id}, closed)
 
     def stop(self):
         """The user's Stop: the process ends at once."""
@@ -158,7 +169,7 @@ class ProgramProcess:
         if self._process is not None and self._process.running:
             return True
         package = self.package
-        process = ExtensionProcess(package.metadata.id, package.executable, "program", package.root)
+        process = ExtensionProcess(package.metadata.id, package.executable, "program", package.root, package.protocol)
         process.find_node = self._find_node
         process.on_message = self._on_message
         process.finished.connect(lambda reason, _by_host: self._on_finished(process, reason))
@@ -181,7 +192,6 @@ class ProgramProcess:
             "type": "open_window",
             "window": window.window_id,
             "tree": tree.node_json(window.root),
-            "args": window.args,
             "writable": self.package.writable,
             "frame": {"seg": window.frame.id, "size": window.frame.size},
         }
@@ -190,7 +200,7 @@ class ProgramProcess:
     def _on_finished(self, process: ExtensionProcess, reason: str):
         if process is not self._process:
             return
-        self._process, self._dirty = None, {}
+        self._process, self._dirty, self._closing = None, {}, {}
         if self._restart_when_stopped:
             self._restart_when_stopped = False
             self.restart()
@@ -221,7 +231,7 @@ class ProgramProcess:
         self._process.request(message, answered)
 
     def _find_node(self, node_id: int) -> "Item | None":
-        for window in self.windows.values():
+        for window in [*self.windows.values(), *self._closing.values()]:
             if (item := tree.find(window.root, node_id)) is not None:
                 return item
         return None
@@ -236,15 +246,16 @@ class ProgramProcess:
         if kind == "notify" and message.get("window") is None:
             logger.info("[%s] %s", self.package.metadata.id, message.get("text"))
             return
+        if kind not in _WINDOW_MESSAGES and kind != "notify":
+            process.refuse(message)
+            return
         window = self.windows.get(message.get("window", -1))
         if window is None:
             process.reply_error(message, "invalid", f"no window {message.get('window')}")
-        elif kind in _WINDOW_MESSAGES:
-            getattr(self, f"_{kind}")(process, window, message)
         elif kind == "notify":
             window.notify(message.get("channel"), str(message.get("text")))
         else:
-            process.reply_error(message, "unknown", f"a program cannot send {kind}")
+            getattr(self, f"_{kind}")(process, window, message)
 
     def _node(self, window: "ProcessProgram", message: dict[str, Any], writes: bool) -> Item:
         if writes and not self.package.writable:
@@ -255,8 +266,13 @@ class ProgramProcess:
         return item
 
     def _staged(self, process: ExtensionProcess, message: dict[str, Any]) -> memoryview:
+        """The bytes a message points to in a staging buffer; no buffer (seg null) for no bytes."""
+        src, length = message.get("src", 0), message["len"]
+        if message["seg"] is None:
+            if length != 0:
+                raise ValueError(f"{length} bytes without a buffer")
+            return memoryview(b"")
         segment = process.staging_segment(message["seg"])
-        src, length = message["src"], message["len"]
         if (
             not isinstance(src, int)
             or not isinstance(length, int)
@@ -342,11 +358,10 @@ class ProcessProgram(BaseProgram):
 
     _window_ids = itertools.count(1)
 
-    def __init__(self, item: Item, package: ProgramPackage, **kwargs: Any):
+    def __init__(self, item: Item, package: ProgramPackage):
         super().__init__(item)
         self.root = item
         self.package = package
-        self.args = kwargs  # how the window was asked to open: the args of open_window
         self.window_id = next(self._window_ids)
         half = _frame_half()
         self.frame = Segment(2 * half)

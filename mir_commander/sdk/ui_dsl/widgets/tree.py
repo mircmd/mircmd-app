@@ -1,10 +1,10 @@
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget, QTreeWidgetItem, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import BuildContext, ContentWidget, check_insert, check_range
+from mir_commander.sdk.ui_dsl.widgets.base import BuildContext, ContentWidget, StrictModel, check_insert, check_range
 from mir_commander.sdk.ui_dsl.widgets.button import Button
 from mir_commander.sdk.ui_dsl.widgets.color_picker import ColorPicker
 
@@ -12,7 +12,7 @@ from mir_commander.sdk.ui_dsl.widgets.color_picker import ColorPicker
 type TreeShape = list[TreeShape]
 
 
-class TreeCell(BaseModel):
+class TreeCell(StrictModel):
     """A widget in a cell of a node. It lives as long as the node and is changed by patches like any widget."""
 
     column: int = Field(..., ge=0)
@@ -25,7 +25,7 @@ class TreeCell(BaseModel):
         return self
 
 
-class TreeNode(BaseModel):
+class TreeNode(StrictModel):
     cells: list[str] = Field(..., min_length=1)
     children: list["TreeNode"] = Field(default=[])
     expanded: bool = False
@@ -53,7 +53,7 @@ class TreeNode(BaseModel):
         return [child.shape() for child in self.children]
 
 
-class InsertNodes(BaseModel):
+class InsertNodes(StrictModel):
     op: Literal["insert_nodes"]
     id: str
     # Indices of the nodes from the top level down to the parent; empty: the top level.
@@ -63,7 +63,7 @@ class InsertNodes(BaseModel):
     nodes: list[TreeNode] = Field(..., min_length=1)
 
 
-class RemoveNodes(BaseModel):
+class RemoveNodes(StrictModel):
     """Removes the nodes with their children."""
 
     op: Literal["remove_nodes"]
@@ -73,7 +73,7 @@ class RemoveNodes(BaseModel):
     count: int = Field(default=1, ge=1)
 
 
-class SetNodes(BaseModel):
+class SetNodes(StrictModel):
     """Replaces the nodes starting at index, with their children."""
 
     op: Literal["set_nodes"]

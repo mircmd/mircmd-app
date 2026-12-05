@@ -22,7 +22,7 @@ class ActionType(Enum):
 
 
 class TreeView(QTreeView):
-    open_item = Signal(Item, str, dict)  # type: ignore[arg-type]
+    open_item = Signal(Item, str)  # type: ignore[arg-type]
 
     def __init__(self, item_model: QStandardItemModel, config: TreeConfig, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
@@ -58,7 +58,7 @@ class TreeView(QTreeView):
             result.addAction(export_item_action)
 
         def trigger(program_id: str) -> Callable[[], None]:
-            return lambda: self.open_item.emit(item, program_id, {})
+            return lambda: self.open_item.emit(item, program_id)
 
         if programs := sorted(item.get_supported_programs(), key=lambda x: x.manifest.metadata.name):
             open_with_menu = QMenu(self.tr("Open With"))
@@ -73,7 +73,7 @@ class TreeView(QTreeView):
     def _item_double_clicked(self, index: QModelIndex):
         item: Item = cast(Item, self._model.itemFromIndex(index))
         if item.get_default_program():
-            self.open_item.emit(item, item.get_default_program(), {})
+            self.open_item.emit(item, item.get_default_program())
         else:
             self.setExpanded(index, not self.isExpanded(index))
 
@@ -111,11 +111,11 @@ class TreeView(QTreeView):
                 programs = import_config.get_programs(node.type)
                 if len(programs) < 1:
                     if item.default_program:
-                        self.open_item.emit(item, item.default_program, {})
+                        self.open_item.emit(item, item.default_program)
                 else:
                     for program in programs:
                         if program in item.programs:
-                            self.open_item.emit(item, program, {})
+                            self.open_item.emit(item, program)
 
         for i in range(item.rowCount()):
             self._open_auto_open_nodes(cast(Item, item.child(i)), import_config, is_startup)

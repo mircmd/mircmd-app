@@ -79,7 +79,7 @@ def test_xyz_export_round_trip(qapp, extensions, tmp_path):
     root = imported(extensions, FILES / "c60.xyz")  # the root owns its children: kept while they are used
     original = coordinates(root)
     target = tmp_path / "c60.xyz"
-    job = FileExporter(extensions).export_file(original, "chemistry-files-exporter", "xyz", target, {"title": "C60"})
+    job = FileExporter(extensions).export_file(original, "mircmd:files-exporter", "xyz", target, {"title": "C60"})
     errors: list[str] = []
     job.finished.connect(errors.append)
     job.start()

@@ -1,13 +1,16 @@
 """Keys and modifiers as extensions see them, without Qt (docs/extensions/README.md, "Ввод").
 
-Keys are named like KeyboardEvent.key of the W3C ("a", "ArrowLeft", "Enter"), modifiers are the physical keys:
-on macOS Qt calls Cmd "Control" and Control "Meta", here Cmd is "meta" and Control is "ctrl" on every system.
+Keys are named like KeyboardEvent.key of the W3C ("a", "ArrowLeft", "Enter"): what the layout gives. The physical
+key is KeyboardEvent.code (key_codes.py). Modifiers are the physical keys: on macOS Qt calls Cmd "Control" and Control
+"Meta", here Cmd is "meta" and Control is "ctrl" on every system.
 """
 
 import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence
+
+from mir_commander.sdk.key_codes import physical_code
 
 MACOS = sys.platform == "darwin"
 
@@ -35,13 +38,6 @@ _NAMED: dict[Qt.Key, str] = {
     Qt.Key.Key_CapsLock: "CapsLock",
     **{getattr(Qt.Key, f"Key_F{n}"): f"F{n}" for n in range(1, 13)},
 }
-
-_PUNCTUATION_CODES = {
-    "=": "Equal", "+": "Equal", "-": "Minus", "_": "Minus", ",": "Comma", "<": "Comma", ".": "Period",
-    ">": "Period", "/": "Slash", "?": "Slash", ";": "Semicolon", ":": "Semicolon", "'": "Quote", '"': "Quote",
-    "[": "BracketLeft", "{": "BracketLeft", "]": "BracketRight", "}": "BracketRight", "\\": "Backslash",
-    "|": "Backslash", "`": "Backquote", "~": "Backquote", " ": "Space",
-}  # fmt: skip
 
 # The names of the shortcut format that differ from the names QKeySequence understands.
 _SEQUENCE_NAMES = {
@@ -73,25 +69,25 @@ def modifiers(value: Qt.KeyboardModifier) -> list[str]:
 
 
 def key_names(event: QKeyEvent) -> tuple[str, str]:
-    """key and code of a key event."""
+    """key and code of a key event: the character or name the layout gives, and the physical key."""
+    return _key(event), physical_code(event)
+
+
+def _key(event: QKeyEvent) -> str:
     qt_key = Qt.Key(event.key())
     if qt_key in _NAMED:
-        name = _NAMED[qt_key]
-        return name, name
+        return _NAMED[qt_key]
     shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
     text = event.text()
     if Qt.Key.Key_A <= qt_key <= Qt.Key.Key_Z:
         letter = chr(qt_key)
-        key = text if text.isprintable() and len(text) == 1 and text.isalpha() else letter if shift else letter.lower()
-        return key, f"Key{letter}"
+        return text if text.isprintable() and len(text) == 1 and text.isalpha() else letter if shift else letter.lower()
     if Qt.Key.Key_0 <= qt_key <= Qt.Key.Key_9:
-        return (text if text.isprintable() and text else chr(qt_key)), f"Digit{chr(qt_key)}"
+        return text if text.isprintable() and text else chr(qt_key)
     if qt_key == Qt.Key.Key_Space:
-        return " ", "Space"
+        return " "
     char = text if text.isprintable() and len(text) == 1 else chr(qt_key) if 32 <= qt_key < 0x110000 else ""
-    if not char:
-        return "Unidentified", "Unidentified"
-    return char, _PUNCTUATION_CODES.get(chr(qt_key) if 32 <= qt_key < 128 else char, "Unidentified")
+    return char or "Unidentified"
 
 
 def shortcut_sequence(shortcut: str) -> QKeySequence:

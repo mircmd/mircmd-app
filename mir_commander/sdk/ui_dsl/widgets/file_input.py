@@ -6,7 +6,7 @@ from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QImageWriter
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ValueWidget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ValueWidget
 
 
 class FileInput(ValueWidget[QWidget]):
@@ -20,7 +20,7 @@ class FileInput(ValueWidget[QWidget]):
     button_text: str = "Browse..."
     title: str = "Choose file"
 
-    on_change: str = ""
+    on_change: ActionName = ""
 
     value_prop: ClassVar[str | None] = "text"
 

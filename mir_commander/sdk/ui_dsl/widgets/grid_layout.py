@@ -1,15 +1,24 @@
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from PySide6.QtWidgets import QGridLayout, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ALIGN, Align, AlignLeft, BuildContext, Layout, UiItem, Widget
+from mir_commander.sdk.ui_dsl.widgets.base import (
+    ALIGN,
+    Align,
+    AlignLeft,
+    BuildContext,
+    Layout,
+    StrictModel,
+    UiItem,
+    Widget,
+)
 
 if TYPE_CHECKING:
     from mir_commander.sdk.ui_dsl.schema import ITEMS
 
 
-class GridItem(BaseModel):
+class GridItem(StrictModel):
     item: "ITEMS" = Field(..., discriminator="type")
     row: int = Field(..., ge=0)
     column: int = Field(..., ge=0)

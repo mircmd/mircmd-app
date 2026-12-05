@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -11,17 +11,14 @@ import yaml
 from jsonschema.exceptions import SchemaError
 from pydantic import ValidationError
 
+from mir_commander import __version__
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.export_format import FileExportFormat
-from mir_commander.extensions.manifest import CAPABILITIES, ExtensionManifest, ExtensionType
+from mir_commander.extensions.manifest import CAPABILITIES, ExtensionManifest, ExtensionType, version_key
 from mir_commander.extensions.process.package import check_package, resolve_executable
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 
 logger = logging.getLogger(__name__)
-
-
-# An extension at a reload: its type and id.
-ExtensionKey = tuple[ExtensionType, str]
 
 
 @dataclass
@@ -67,27 +64,17 @@ class ExtensionsRegistry:
     file_exporters: dict[str, FileExporterExtension] = field(default_factory=dict)
     programs: dict[str, ProgramExtension] = field(default_factory=dict)
 
-    def all(self) -> dict[ExtensionKey, Extension]:
-        """Every extension by its type and id: an id is unique only among the extensions of one type."""
-        kinds: dict[ExtensionType, Mapping[str, Extension]] = {
-            ExtensionType.ICONS: self.icons,
-            ExtensionType.FILE_IMPORTER: self.file_importers,
-            ExtensionType.FILE_EXPORTER: self.file_exporters,
-            ExtensionType.PROGRAM: self.programs,
-        }
-        return {
-            (kind, extension_id): extension
-            for kind, extensions in kinds.items()
-            for extension_id, extension in extensions.items()
-        }
+    def all(self) -> dict[str, Extension]:
+        """Every extension by its id: the id comes from the package's directories, so it is unique."""
+        return {**self.icons, **self.file_importers, **self.file_exporters, **self.programs}
 
 
 class ExtensionsManager:
     def __init__(self):
         self._extensions_registry = ExtensionsRegistry()
         self._extensions_dir: Path | None = None
-        # Called after a reload with the extensions (type, id) that changed and those that are gone.
-        self.reload_callbacks: list[Callable[[set[ExtensionKey], set[ExtensionKey]], None]] = []
+        # Called after a reload with the ids of the extensions that changed and of those that are gone.
+        self.reload_callbacks: list[Callable[[set[str], set[str]], None]] = []
 
     def load_extensions(self, extensions_dir: Path):
         if not extensions_dir.exists():
@@ -143,6 +130,11 @@ class ExtensionsManager:
             return
 
         manifest, manifest_content = _read_manifest(extension_entry)
+        if version_key(__version__) < version_key(manifest.min_host_version):
+            raise ExtensionsManagerError(
+                f"Extension {manifest.metadata.id} needs Mir Commander {manifest.min_host_version} or newer, "
+                f"this is {__version__}"
+            )
         try:
             errors = check_package(extension_entry)
         except OSError as e:
@@ -158,13 +150,7 @@ class ExtensionsManager:
         }
         extension = loaders[manifest.type](manifest, extension_entry)
         extension.fingerprint = _fingerprint(manifest_content, extension)
-        registry = self._registry_of(manifest.type)
-        if manifest.metadata.id in registry:
-            raise ExtensionsManagerError(
-                f"Extension {manifest.metadata.id} in {extension_entry} is loaded already from "
-                f"{registry[manifest.metadata.id].path}"
-            )
-        registry[manifest.metadata.id] = extension
+        self._registry_of(manifest.type)[manifest.metadata.id] = extension
 
     def _registry_of(self, kind: ExtensionType) -> dict[str, Any]:
         registries: dict[ExtensionType, dict[str, Any]] = {
@@ -232,7 +218,9 @@ class ExtensionsManager:
         assert section is not None
         if unknown := set(section.capabilities) - CAPABILITIES:
             raise ExtensionsManagerError(f"Program {manifest.metadata.id}: unknown capabilities {sorted(unknown)}")
-        package = ProgramPackage(metadata=manifest.metadata, root=entry, executable=executable, section=section)
+        package = ProgramPackage(
+            metadata=manifest.metadata, root=entry, executable=executable, section=section, protocol=manifest.protocol
+        )
         control_panel_cls = partial(ProcessControlPanel, package) if section.control_panel is not None else None
         return ProgramExtension(
             path=entry,
@@ -266,16 +254,28 @@ def _read_schema(entry: Path, path: str | None) -> dict[str, Any] | None:
     return json.loads(file.read_text(encoding="utf-8"))
 
 
+def package_id(entry: Path) -> str:
+    """The id of the package in <publisher>/<name>/: "<publisher>:<name>"; neither part may contain ":"."""
+    if ":" in entry.parent.name or ":" in entry.name:
+        raise ExtensionsManagerError(f"Invalid package directory {entry}: ':' separates the parts of the id")
+    return f"{entry.parent.name}:{entry.name}"
+
+
 def _read_manifest(entry: Path) -> tuple[ExtensionManifest, str]:
-    """The manifest of the package and its text."""
+    """The manifest of the package, with the id of its directories, and its text."""
     path = entry / "manifest.yaml"
     if not path.exists():
         raise ExtensionsManagerError(f"Manifest file not found: {path}")
     try:
         content = path.read_text(encoding="utf-8")
-        return ExtensionManifest(**yaml.safe_load(content)), content
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, ValidationError) as e:  # TypeError: not a mapping
+        data = yaml.safe_load(content)
+        if isinstance(data, dict) and isinstance(data.get("metadata"), dict) and "id" in data["metadata"]:
+            raise ValueError("metadata.id is not written: the id is <publisher>:<name> of the package's directories")
+        manifest = ExtensionManifest(**data)
+    except (OSError, ValueError, yaml.YAMLError, TypeError) as e:  # ValueError: not UTF-8, pydantic, no id
         raise ExtensionsManagerError(f"Invalid manifest {path}: {e}") from e
+    manifest.metadata.id = package_id(entry)
+    return manifest, content
 
 
 def _fingerprint(manifest: str, extension: Extension) -> str:

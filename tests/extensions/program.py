@@ -1,5 +1,6 @@
 """A test program. It paints its frames in a color from the first byte of its root's data and reacts to the actions
-of its panel and menu by their ids: write, nocommit, replace, crash, hang, dialog, save, show, readonly, patch."""
+of its panel and menu by their ids: write, nocommit, replace, empty, crash, hang, dialog, save, show, readonly, patch.
+"save" writes the image to MIRCMD_TEST_IMAGE."""
 
 import json
 import mmap
@@ -86,6 +87,11 @@ def act(window: int, name: str):
             }
         )
         notify(window, f"replaced {reply['ok']}")
+    elif name == "empty":
+        reply = ext.request(
+            {"type": "node_replace", "window": window, "node": root, "seg": None, "src": 0, "len": 0, "details": None}
+        )
+        notify(window, f"emptied {reply['ok']} {reply.get('error')}")
     elif name == "crash":
         os.abort()
     elif name == "hang":
@@ -108,7 +114,7 @@ def act(window: int, name: str):
             {
                 "type": "save_image",
                 "window": window,
-                "path": windows[window]["args"]["image"],
+                "path": os.environ["MIRCMD_TEST_IMAGE"],
                 "width": 1,
                 "height": 1,
                 "seg": staged(b"\xff\x00\x00\xff"),
@@ -163,6 +169,7 @@ while True:
         ext.reply(message)
     elif kind == "close_window":
         windows.pop(message["window"], None)
+        ext.reply(message)
     elif kind == "render":
         window = windows[message["window"]]
         data, lease = ext.node_data(window["tree"]["id"])

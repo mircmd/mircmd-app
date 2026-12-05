@@ -3,7 +3,7 @@ from typing import ClassVar, Literal
 from pydantic import Field
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import ValueWidget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, ValueWidget
 
 
 class TextInput(ValueWidget[QLineEdit]):
@@ -12,9 +12,9 @@ class TextInput(ValueWidget[QLineEdit]):
     placeholder: str = ""
 
     # Sent on every change made by the user.
-    on_edit: str = ""
+    on_edit: ActionName = ""
     # Sent on Enter.
-    on_submit: str = ""
+    on_submit: ActionName = ""
 
     value_prop: ClassVar[str | None] = "text"
 

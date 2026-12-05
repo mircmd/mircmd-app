@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
@@ -82,6 +83,7 @@ def shown_panel(tmp_path: Path) -> tuple[ProcessControlPanel, list]:
         tmp_path,
         tmp_path / "program",
         ProgramSection(supported_node_types=[NODE_TYPE], control_panel=ControlPanelSection()),
+        protocol=1,
     )
     panel = ProcessControlPanel(package)
     events: list = []
@@ -165,8 +167,8 @@ def pair(on_change: str = "set", value: float = 1.0) -> dict:
                     "type": "slider",
                     "id": "x",
                     "orientation": "horizontal",
-                    "factor": 100,
-                    "tracking": True,
+                    "decimals": 2,
+                    "while_dragging": True,
                     "on_change": on_change,
                     "bind": {"value": {"from": "x_input"}},
                     **range_,
@@ -286,7 +288,7 @@ def test_template_with_two_sources_in_one_pass(qapp, tmp_path):
     assert widget("text").text() == "{size}: 2.00 Å"
 
 
-def test_a_slider_in_a_template_follows_while_dragged_without_tracking(qapp, tmp_path):
+def test_a_slider_in_a_template_follows_while_dragged(qapp, tmp_path):
     item = {
         "type": "vertical_layout",
         "id": "row",
@@ -296,7 +298,7 @@ def test_a_slider_in_a_template_follows_while_dragged_without_tracking(qapp, tmp
                     "type": "slider",
                     "id": "s",
                     "orientation": "horizontal",
-                    "factor": 10,
+                    "decimals": 1,
                     "min_value": 0.0,
                     "max_value": 10.0,
                     "value": 1.0,
@@ -419,14 +421,33 @@ def test_group_box_holds_a_layout(qapp, tmp_path):
 
 
 def test_combo_box(qapp, tmp_path):
-    item = {"type": "combo_box", "id": "style", "items": ["a", "b"], "current": "b", "on_change": "set"}
+    """The program gets the value of an item, the user sees its text: translating the text changes nothing."""
+    items = [{"value": "ball", "text": "Шаростержневая"}, {"value": "wire", "text": "Каркас"}]
+    item = {"type": "combo_box", "id": "style", "items": items, "current": "wire", "on_change": "set"}
     builder, widget, events = view(tmp_path, item)
-    assert widget.currentText() == "b"
-    widget.setCurrentText("a")
-    assert events == [("style:set", {"style": "a", "previous": "b"})]
+    assert widget.currentText() == "Каркас"
+    widget.setCurrentIndex(0)
+    assert events == [("style:set", {"style": "ball", "previous": "wire"})]
     events.clear()
-    builder.patch([{"op": "set", "id": "style", "props": {"items": ["a", "b", "c"], "current": "c"}}])
-    assert widget.currentText() == "c" and widget.count() == 3 and not events
+    new = [*items, {"value": "dots", "text": "Точки"}]
+    builder.patch([{"op": "set", "id": "style", "props": {"items": new, "current": "dots"}}])
+    assert widget.currentText() == "Точки" and widget.count() == 3 and not events
+    with pytest.raises(ValidationError, match="is not the value of an item"):
+        Root.model_validate({"item": {**item, "current": "Каркас"}})
+    with pytest.raises(ValidationError, match="repeat"):
+        Root.model_validate({"item": {**item, "items": [items[0], items[0]], "current": "ball"}})
+
+
+def test_the_text_of_a_label_is_plain_unless_rich(qapp, tmp_path):
+    """Rich text has the documented tags only: what else the toolkit could show is not part of the description."""
+    _, plain, _ = view(tmp_path, {"type": "label", "id": "name", "text": "a<b>c</b>"})
+    assert plain.textFormat() == Qt.TextFormat.PlainText and plain.text() == "a<b>c</b>"
+    rich = {"type": "label", "id": "h2o", "text": 'H<sub>2</sub>O, <a href="more">more</a>', "format": "rich"}
+    _, widget, _ = view(tmp_path / "r", rich)
+    assert widget.textFormat() == Qt.TextFormat.RichText
+    for text in ("<table><tr><td>x</td></tr></table>", '<b style="color: red">x</b>'):
+        with pytest.raises(ValidationError, match="markup|cannot have"):
+            Root.model_validate({"item": {**rich, "text": text}})
 
 
 def test_widgets_in_the_cells_of_a_tree(qapp, tmp_path):
@@ -470,6 +491,29 @@ MENU = [
     {"type": "separator"},
     {"type": "action", "id": "save", "text": "Save", "enabled": False},
 ]
+
+
+def test_an_unknown_property_is_an_error():
+    """A typo, or a property of a newer host, fails the description instead of being dropped."""
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        Root.model_validate({"item": {"type": "label", "id": "x", "text": "t", "tooltp": "y"}})
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        build_menu([{"type": "action", "id": "a", "text": "A", "hint": "?"}], lambda *_: None, QWidget())
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        {"item": {"type": "label", "id": "view:title", "text": "x"}},
+        {"item": {"type": "button", "id": "go", "text": "Go", "on_click": "click:now"}},
+    ],
+)
+def test_a_colon_cannot_be_in_an_id_or_an_action(description):
+    """An event comes as "<id>:<action>": the program splits it at the colon."""
+    with pytest.raises(ValidationError, match="pattern"):
+        Root.model_validate(description)
+    with pytest.raises(ValueError, match="pattern"):
+        build_menu([{"type": "action", "id": "a:b", "text": "A"}], lambda *_: None, QWidget())
 
 
 def test_context_menu(qapp):

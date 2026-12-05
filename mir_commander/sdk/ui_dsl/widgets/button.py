@@ -3,7 +3,7 @@ from typing import Literal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QPushButton, QWidget
 
-from mir_commander.sdk.ui_dsl.widgets.base import Widget
+from mir_commander.sdk.ui_dsl.widgets.base import ActionName, Widget
 
 HOST_ICON = "host:"
 
@@ -16,7 +16,7 @@ class Button(Widget[QPushButton]):
     # Without a border, e.g. an icon in a row of a tree.
     flat: bool = False
 
-    on_click: str = ""
+    on_click: ActionName = ""
 
     def create(self, parent: QWidget | None) -> QPushButton:
         widget = QPushButton(parent=parent)

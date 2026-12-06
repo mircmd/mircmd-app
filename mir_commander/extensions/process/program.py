@@ -4,7 +4,8 @@
 - A window (ProcessProgram) gets the subtree of the node it was opened on, without data; the program reads the
   data by id (leases, see process.py) and gets the changes of the subtree as `tree_changed`.
 - The program draws into a frame segment of the window: two frames, the window shows one while the program draws
-  the other; a QImage over the segment shows it without a copy.
+  the other; a QImage over the segment shows it without a copy. A program that answers "unchanged" drew nothing:
+  the window keeps the frame it shows.
 - With the "project.write" capability the program changes nodes of its subtree through the host: the bytes come
   from its staging buffer, the host writes them and notifies the other windows with the program's details. A write
   into bytes other processes lease waits for their release (locks.py).
@@ -37,6 +38,8 @@ from mir_commander.sdk import keys
 from mir_commander.sdk.base_program import BaseProgram, MessageChannel
 
 logger = logging.getLogger(__name__)
+
+FRAME_FORMAT = "xrgb8888"  # the pixels of the frame segment: 0xFFRRGGBB, QImage.Format_RGB32
 
 # Messages a program process sends about one of its windows.
 _WINDOW_MESSAGES = {
@@ -195,7 +198,7 @@ class ProgramProcess:
             "window": window.window_id,
             "tree": tree.node_json(window.root),
             "writable": self.package.writable,
-            "frame": {"seg": window.frame.id, "size": window.frame.size},
+            "frame": {"seg": window.frame.id, "size": window.frame.size, "format": FRAME_FORMAT},
         }
         self.request(message, window.opened)
 
@@ -543,7 +546,10 @@ class ProgramView(QWidget):
         if not shiboken6.isValid(self) or self.inflight is None:
             return  # the window stopped meanwhile
         if reply["ok"]:
-            self.frame = self.inflight
+            if not reply.get("unchanged"):
+                self.frame = self.inflight
+            elif self.frame is None or self.frame[:3] != self.inflight[:3]:
+                logger.error("render answered unchanged, but there is no frame of this size to keep")
             if (again := reply.get("again_ms")) and again > 0:
                 QTimer.singleShot(int(again), self, self.request_render)
         else:

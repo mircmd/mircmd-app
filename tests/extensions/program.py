@@ -1,6 +1,7 @@
 """A test program. It paints its frames in a color from the first byte of its root's data and reacts to the actions
 of its panel and menu by their ids: write, nocommit, replace, empty, crash, hang, dialog, save, show, readonly, patch,
-hold and drop (a lease of the root kept until drop), read, holdwrite (a write while a lease of the child is kept).
+hold and drop (a lease of the root kept until drop), read, holdwrite (a write while a lease of the child is kept),
+still (from then on frames are answered "unchanged" without drawing).
 "save" writes the image to MIRCMD_TEST_IMAGE."""
 
 import json
@@ -70,6 +71,9 @@ def act(window: int, name: str):
             node, version = held.pop()
             ext.send({"type": "release", "node": node, "version": version})
         notify(window, "dropped")
+    elif name == "still":
+        windows[window]["still"] = True
+        notify(window, "still")
     elif name == "read":
         data, lease = ext.node_data(root)
         ext.send({"type": "release", "node": root, "version": lease["version"]})
@@ -169,6 +173,10 @@ while True:
         ext.reply(message)
     elif kind == "render":
         window = windows[message["window"]]
+        if window.get("still"):
+            ext.reply(message, again_ms=0, unchanged=True)
+            notify(message["window"], f"unchanged {message['width']}")
+            continue
         data, lease = ext.node_data(window["tree"]["id"])
         ext.send({"type": "release", "node": window["tree"]["id"], "version": lease["version"]})
         red = data[0] if data else 0

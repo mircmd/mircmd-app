@@ -14,6 +14,7 @@ from mir_commander.consts import BASE_URL
 from mir_commander.errors import NetworkError
 from mir_commander.sdk.async_worker import AsyncWorker
 from mir_commander.sdk.widgets import Link, Notification
+from mir_commander.versions import version_key
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,9 @@ async def get_latest_version() -> str:
         try:
             response = await client.get(f"{BASE_URL}/api/v1/latest_version")
             response.raise_for_status()
-            return response.json()["data"]["version"]
+            version = response.json()["data"]["version"]
+            version_key(version)  # ValueError: not a version
+            return version
         except (TypeError, ValueError, KeyError):
             raise NetworkError("Invalid response from the server")
         except httpx.HTTPError as e:
@@ -150,7 +153,7 @@ class ApplicationUpdateDialog(QDialog):
 
         self._buttons_layout.removeWidget(self._cancel_button)
 
-        if version > __version__:
+        if version_key(version) > version_key(__version__):
             logger.info("A new version is available: %s", version)
             self._status_label.setText(self.tr("A new version is available!"))
             self._info_label.setText(self.tr("Version {} is now available (You: v{})").format(version, __version__))
@@ -221,6 +224,6 @@ class CheckForUpdatesBackgroundWorker(AsyncWorker):
             if self._app_config.updates.skip_version == version:
                 continue
 
-            if version > __version__:
+            if version_key(version) > version_key(__version__):
                 logger.info("A new version is available: %s", version)
                 self.new_version_signal.emit(version)

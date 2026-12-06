@@ -1,11 +1,14 @@
 from typing import Literal
 
+from pydantic import field_validator
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QPushButton, QWidget
 
 from mir_commander.sdk.ui_dsl.widgets.base import ActionName, Widget
 
 HOST_ICON = "host:"
+# The icons of the host an extension may name, frozen in protocol 1 (docs/extensions/README.md): ":/core/icons/<name>.png".
+HOST_ICONS = frozenset({"eye", "square", "delete", "cross", "settings", "more", "arrow-down", "arrow-right"})
 
 
 class Button(Widget[QPushButton]):
@@ -17,6 +20,13 @@ class Button(Widget[QPushButton]):
     flat: bool = False
 
     on_click: ActionName = ""
+
+    @field_validator("icon")
+    @classmethod
+    def _known_host_icon(cls, icon: str) -> str:
+        if icon.startswith(HOST_ICON) and icon.removeprefix(HOST_ICON) not in HOST_ICONS:
+            raise ValueError(f"the host has no icon {icon!r}; it has {', '.join(sorted(HOST_ICONS))}")
+        return icon
 
     def create(self, parent: QWidget | None) -> QPushButton:
         widget = QPushButton(parent=parent)

@@ -39,7 +39,7 @@ def make_package(root: Path, kind: str, script: str, sections: dict[str, Any] | 
         "min_host_version": "0.3.0",
         "metadata": {
             "name": name.title(),
-            "version": "1",
+            "version": "1.0.0",
             "publisher": "test",
             "description": "",
         },

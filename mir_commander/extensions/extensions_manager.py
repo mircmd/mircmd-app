@@ -14,9 +14,10 @@ from pydantic import ValidationError
 from mir_commander import __version__
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.export_format import FileExportFormat
-from mir_commander.extensions.manifest import CAPABILITIES, ExtensionManifest, ExtensionType, version_key
+from mir_commander.extensions.manifest import CAPABILITIES, ExtensionManifest, ExtensionType
 from mir_commander.extensions.process.package import check_package, resolve_executable
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
+from mir_commander.versions import version_key
 
 logger = logging.getLogger(__name__)
 

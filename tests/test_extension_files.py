@@ -82,7 +82,7 @@ def test_a_broken_package_does_not_stop_the_others(tmp_path, caplog):
     """Every package is loaded on its own: unreadable files of one are its error, not the end of the loading."""
     icons = tmp_path / "test" / "a_icons"
     icons.mkdir(parents=True)
-    metadata = "{name: Icons, version: '1', publisher: test, description: ''}"
+    metadata = "{name: Icons, version: 1.0.0, publisher: test, description: ''}"
     (icons / "manifest.yaml").write_text(f"type: icons\nprotocol: 1\nmin_host_version: 0.3.0\nmetadata: {metadata}\n")
     (icons / "extension.json").write_text("{broken")
     not_utf8 = tmp_path / "test" / "b_not_utf8"
@@ -97,7 +97,8 @@ def test_a_broken_package_does_not_stop_the_others(tmp_path, caplog):
 
 def test_an_executable_for_another_platform_only(tmp_path, caplog):
     package = make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
-    manifest = (package / "manifest.yaml").read_text().replace(platform_key(), "plan9-mips")
+    other = "linux-arm64" if platform_key() != "linux-arm64" else "macos-arm64"
+    manifest = (package / "manifest.yaml").read_text().replace(platform_key(), other)
     (package / "manifest.yaml").write_text(manifest)
     assert list(manager(tmp_path).get_file_importers()) == []
     assert f"no executable for {platform_key()}" in caplog.text
@@ -128,6 +129,24 @@ def test_a_package_for_a_newer_host_is_not_loaded(tmp_path, caplog):
         assert list(manager(tmp_path).get_file_importers()) == []
     assert f"needs Mir Commander 99.0.0 or newer, this is {__version__}" in caplog.text
     assert "min_host_version" in caplog.text
+
+
+def test_the_version_of_a_package_is_major_minor_patch(tmp_path, caplog):
+    package = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="loose")
+    manifest = package / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("version: 1.0.0", "version: '1.0'"))
+    with caplog.at_level(logging.ERROR):
+        assert list(manager(tmp_path).get_file_importers()) == []
+    assert "metadata.version" in caplog.text
+
+
+def test_an_executable_is_for_a_known_platform(tmp_path, caplog):
+    package = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="mac")
+    manifest = package / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("executable:\n", "executable:\n  macos-universal: bin/x\n"))
+    with caplog.at_level(logging.ERROR):
+        assert list(manager(tmp_path).get_file_importers()) == []
+    assert "macos-universal" in caplog.text
 
 
 def test_unknown_fields_and_capabilities(tmp_path, caplog):
@@ -166,7 +185,7 @@ def test_reload_tells_changed_and_removed(tmp_path):
     extensions.reload()
     assert calls == [(set(), set())]
     (importer / "manifest.yaml").write_text(
-        (importer / "manifest.yaml").read_text().replace("version: '1'", "version: '2'")
+        (importer / "manifest.yaml").read_text().replace("version: 1.0.0", "version: 2.0.0")
     )
     for path in (tmp_path / "test" / "exporter").rglob("*"):
         if path.is_file():

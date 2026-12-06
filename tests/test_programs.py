@@ -184,6 +184,22 @@ def test_the_leases_of_an_exited_process_hold_nothing_up(three):
     assert writer.wait_message("written True")
 
 
+def test_a_frame_answered_unchanged_stays_on_screen(package, caplog):
+    window = Window(node(), package)
+    shown, pixel = window.view.frame, window.pixel()
+    assert shown is not None
+    window.act("still")
+    assert window.wait_message("still")
+    window.view.request_render()
+    assert window.wait_message(f"unchanged {shown[0]}")
+    assert pump(lambda: window.view.inflight is None)
+    assert window.view.frame == shown and window.pixel() == pixel
+    window.view.resize(200, 150)  # a frame of another size cannot be kept
+    assert window.wait_message("unchanged 200")
+    assert pump(lambda: "no frame of this size to keep" in caplog.text)
+    assert window.view.frame == shown
+
+
 def test_replace_and_insert(package):
     item = node()
     window = Window(item, package)

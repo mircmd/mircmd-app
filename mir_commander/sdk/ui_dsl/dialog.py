@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QVBoxLayou
 
 from mir_commander.sdk.ui_dsl.builder import Builder
 from mir_commander.sdk.ui_dsl.schema import Root
-from mir_commander.sdk.ui_dsl.widgets.base import Id, Layout
+from mir_commander.sdk.ui_dsl.widgets.base import Id, Layout, StrictModel
 
 _BUTTONS = {
     "ok": QDialogButtonBox.StandardButton.Ok,
@@ -83,15 +83,18 @@ _ICONS = {
 }
 
 
-def show_message_box(description: dict[str, str], parent: QWidget) -> QMessageBox:
-    """{"icon": "critical", "title": ..., "text": ...}. Does not wait, like a dialog."""
-    box = QMessageBox(
-        _ICONS.get(description.get("icon", ""), QMessageBox.Icon.NoIcon),
-        description.get("title", ""),
-        description.get("text", ""),
-        QMessageBox.StandardButton.Ok,
-        parent,
-    )
+class MessageBoxConfig(StrictModel):
+    icon: Literal["information", "warning", "critical"] | None = None
+    title: str = ""
+    text: str
+
+
+def show_message_box(description: Any, parent: QWidget) -> QMessageBox:
+    """{"icon": "critical", "title": ..., "text": ...}; raises ValueError for another description. Does not wait,
+    like a dialog."""
+    config = MessageBoxConfig.model_validate(description)
+    icon = _ICONS[config.icon] if config.icon is not None else QMessageBox.Icon.NoIcon
+    box = QMessageBox(icon, config.title, config.text, QMessageBox.StandardButton.Ok, parent)
     box.setWindowModality(Qt.WindowModality.ApplicationModal)
     box.show()
     return box

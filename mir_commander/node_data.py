@@ -23,6 +23,7 @@ import ctypes
 import itertools
 import mmap
 import os
+import secrets
 import sys
 import threading
 from collections import deque
@@ -33,7 +34,6 @@ DESCRIPTORS = 10240  # the soft limit of open descriptors the host asks for
 LARGE_NODE = ARENA_SIZE // 4
 ALIGNMENT = 16  # node starts: enough for the f64 arrays of the layouts
 
-_names = itertools.count()
 _segment_ids = itertools.count(1)
 
 
@@ -76,7 +76,8 @@ def _anonymous_fds(size: int, readonly: bool) -> tuple[int | None, int | None]:
     else:
         import _posixshmem
 
-        name = f"/mircmd-{os.getpid()}-{next(_names)}"  # macOS: at most 31 characters
+        # A name nobody can guess, since another process could open it before the unlink; macOS: at most 31 characters.
+        name = f"/mircmd-{secrets.token_hex(8)}"
         fd = _posixshmem.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
         try:
             ro_fd = _posixshmem.shm_open(name, os.O_RDONLY, 0) if readonly else None

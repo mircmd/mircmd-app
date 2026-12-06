@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialogButtonBox,
     QLabel,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTreeWidget,
@@ -23,7 +24,7 @@ from mir_commander.extensions.manifest import ControlPanelSection, Metadata, Pro
 from mir_commander.extensions.process.control_panel import ProcessControlPanel
 from mir_commander.extensions.process.program import ProgramPackage
 from mir_commander.sdk.ui_dsl.builder import Builder, PatchError
-from mir_commander.sdk.ui_dsl.dialog import Dialog
+from mir_commander.sdk.ui_dsl.dialog import Dialog, show_message_box
 from mir_commander.sdk.ui_dsl.menu import build_menu, discard_menu
 from mir_commander.sdk.ui_dsl.schema import Root
 from mir_commander.sdk.widgets import StackItemLayout
@@ -79,7 +80,7 @@ def qapp(monkeypatch):
 
 def shown_panel(tmp_path: Path) -> tuple[ProcessControlPanel, list]:
     package = ProgramPackage(
-        Metadata(id="test:panel", name="Panel", version="1", publisher="test", description=""),
+        Metadata(id="test:panel", name="Panel", version="1.0.0", publisher="test", description=""),
         tmp_path,
         tmp_path / "program",
         ProgramSection(supported_node_types=[NODE_TYPE], control_panel=ControlPanelSection()),
@@ -514,6 +515,22 @@ def test_a_colon_cannot_be_in_an_id_or_an_action(description):
         Root.model_validate(description)
     with pytest.raises(ValueError, match="pattern"):
         build_menu([{"type": "action", "id": "a:b", "text": "A"}], lambda *_: None, QWidget())
+
+
+def test_an_unknown_icon_of_the_host_is_an_error():
+    Root.model_validate({"item": {"type": "button", "id": "b", "icon": "host:eye"}})
+    with pytest.raises(ValidationError, match="the host has no icon 'host:eyes'"):
+        Root.model_validate({"item": {"type": "button", "id": "b", "icon": "host:eyes"}})
+
+
+def test_a_message_box_is_checked_like_the_other_descriptions(qapp):
+    parent = QWidget()
+    box = show_message_box({"icon": "critical", "title": "Error", "text": "No molecules"}, parent)
+    assert (box.text(), box.icon()) == ("No molecules", QMessageBox.Icon.Critical)  # macOS drops the title
+    box.close()
+    for description in ({"icon": "fatal", "text": "x"}, {"text": "x", "body": "y"}, {"title": "no text"}):
+        with pytest.raises(ValueError):
+            show_message_box(description, parent)
 
 
 def test_context_menu(qapp):

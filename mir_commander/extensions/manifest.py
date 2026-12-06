@@ -5,8 +5,12 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from mir_commander.versions import PATTERN
+
 PROJECT_WRITE = "project.write"
 CAPABILITIES = {PROJECT_WRITE}
+# The keys of `executable` (docs/extensions/README.md), as process.package.platform_key() makes them.
+PLATFORMS = frozenset({"macos-arm64", "macos-x86_64", "linux-arm64", "linux-x86_64", "windows-x86_64", "windows-arm64"})
 
 
 class Metadata(BaseModel):
@@ -15,7 +19,7 @@ class Metadata(BaseModel):
     # "<publisher>:<name>" of the directories the package lies in; set by the host, not written in the file.
     id: str = ""
     name: str
-    version: str
+    version: str = Field(pattern=PATTERN)
     # Who made the package, in any words, as the list of extensions shows it: "Mir Commander Team".
     publisher: str
     description: str
@@ -75,7 +79,7 @@ class ExtensionManifest(BaseModel):
     # The version of the protocol the package speaks (docs/extensions/README.md): the host speaks it to the process.
     protocol: Literal[1]
     # The oldest Mir Commander that has everything the package uses; an older one does not load it.
-    min_host_version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+    min_host_version: str = Field(pattern=PATTERN)
     metadata: Metadata
     # The executable for each platform ("macos-arm64": "bin/macos-arm64/name"), a path in the package.
     executable: dict[str, str] = Field(default_factory=dict)
@@ -85,7 +89,7 @@ class ExtensionManifest(BaseModel):
 
     @model_validator(mode="after")
     def _check_type(self) -> Self:
-        """The section of the type and no other; an executable for every type but icons."""
+        """The section of the type and no other; an executable for every type but icons, for known platforms."""
         sections = {"program": self.program, "file_importer": self.file_importer, "file_exporter": self.file_exporter}
         present = {name for name, section in sections.items() if section is not None}
         expected = set() if self.type is ExtensionType.ICONS else {self.type.value}
@@ -94,9 +98,8 @@ class ExtensionManifest(BaseModel):
             raise ValueError(f"a {self.type.value} package has {wanted}, not {sorted(present) or 'none'}")
         if (self.type is ExtensionType.ICONS) == bool(self.executable):
             raise ValueError("icons have no executable" if self.executable else "the executable is missing")
+        if unknown := sorted(set(self.executable) - PLATFORMS):
+            raise ValueError(
+                f"unknown platforms {', '.join(unknown)}; the platforms are {', '.join(sorted(PLATFORMS))}"
+            )
         return self
-
-
-def version_key(version: str) -> tuple[int, ...]:
-    """A version "0.3.0" as numbers, for comparing: "0.10.0" is newer than "0.9.0"."""
-    return tuple(int(part) for part in version.split("."))

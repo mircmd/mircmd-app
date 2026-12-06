@@ -483,7 +483,7 @@ def test_widgets_in_the_cells_of_a_tree(qapp, tmp_path):
         builder.patch([{"op": "set", "id": "delete_1", "props": {"text": "z"}}])
 
 
-MENU = [
+MENU: list[dict[str, Any]] = [
     {
         "type": "menu",
         "text": "Bonds",

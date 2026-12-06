@@ -1,9 +1,10 @@
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from PySide6.QtGui import QStandardItemModel
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox
 
 from mir_commander.docks.project_dock.config import TreeConfig
 from mir_commander.docks.project_dock.tree_view import TreeView
@@ -66,7 +67,13 @@ def extension(extension_id="test", formats=None):
 
 def exporter_for(*extensions):
     manager = SimpleNamespace(get_file_exporters=lambda: extensions)
-    return FileExporter(manager)
+    return FileExporter(cast(ExtensionsManager, manager))
+
+
+def line_edit(settings: SchemaSettingsWidget | None, name: str) -> QLineEdit:
+    """The editor of a string or number setting."""
+    assert settings is not None
+    return cast(QLineEdit, settings._fields[name].widget)
 
 
 @pytest.fixture(scope="session")
@@ -116,19 +123,23 @@ def test_schema_widgets_preserve_types_and_optional_fields(qapp):
     }
     widget = SchemaSettingsWidget(schema)
     assert widget.get_settings() == {"name": "Water", "number": 1.25, "enabled": False, "mode": 2, "array": [1, 2]}
-    widget._fields["optional"].include.setChecked(True)
-    widget._fields["optional"].widget.setText("value")
+    include = widget._fields["optional"].include
+    assert include is not None
+    include.setChecked(True)
+    line_edit(widget, "optional").setText("value")
     assert widget.get_settings()["optional"] == "value"
-    widget._fields["number"].widget.setText("oops")
+    line_edit(widget, "number").setText("oops")
     with pytest.raises(FileExporterError):
         widget.get_settings()
 
 
 def test_complex_schema_uses_json_editor(qapp):
     widget = SchemaSettingsWidget({"type": "object", "allOf": [{"required": ["nested"]}]})
-    widget._json_editor.setPlainText('{"nested":{"value":1}}')
+    editor = widget._json_editor
+    assert editor is not None
+    editor.setPlainText('{"nested":{"value":1}}')
     assert widget.get_settings() == {"nested": {"value": 1}}
-    widget._json_editor.setPlainText("[]")
+    editor.setPlainText("[]")
     with pytest.raises(FileExporterError):
         widget.get_settings()
 
@@ -143,7 +154,7 @@ def test_dialog_filters_formats_and_preserves_settings(item):
     dialog._extension_combo_box.setCurrentIndex(dialog._extension_combo_box.findText("test"))
     assert dialog._format_combo_box.count() == 2
     dialog._format_combo_box.setCurrentIndex(dialog._format_combo_box.findText("XYZ"))
-    dialog._current_settings._fields["title"].widget.setText("Changed")
+    line_edit(dialog._current_settings, "title").setText("Changed")
     dialog._extension_combo_box.setCurrentIndex(dialog._extension_combo_box.findText("second"))
     assert dialog.get_params()[3]["title"] == ""
     dialog._extension_combo_box.setCurrentIndex(dialog._extension_combo_box.findText("test"))

@@ -38,4 +38,4 @@ def setup():
         logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-__all__ = ["setup", "getLogger"]
+__all__ = ["getLogger", "setup"]

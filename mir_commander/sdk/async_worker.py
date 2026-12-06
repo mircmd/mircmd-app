@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import traceback
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
@@ -28,12 +27,11 @@ class AsyncWorker(QThread):
             self._loop.run_until_complete(self._task)
         except asyncio.CancelledError:
             pass
-        except Exception as e:
-            logger.error("Error running async worker: %s", e)
+        except Exception:
+            logger.exception("Error running async worker")
             self._task = None
             self._loop = None
             self.failed_signal.emit()
-            traceback.print_exc()
 
     def stop(self):
         if (

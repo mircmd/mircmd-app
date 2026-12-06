@@ -60,10 +60,11 @@ class DockWidget(QDockWidget):
 class ColorButton(QPushButton):
     color_changed = Signal(QColor)
 
-    def __init__(self, color: QColor = QColor(255, 255, 255, a=255), alpha: bool = True, *args: Any, **kwargs: Any):
+    def __init__(self, color: QColor | None = None, alpha: bool = True, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
-        self._color = color
-        self._set_style_sheet(color)
+        # white by default; a QColor default argument would be one object shared by every button
+        self._color = QColor(255, 255, 255) if color is None else color
+        self._set_style_sheet(self._color)
         self.clicked.connect(self.clicked_handler)
         self.set_alpha(alpha)
 

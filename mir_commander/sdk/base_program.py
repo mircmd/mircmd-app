@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
+    from mir_commander.item import Item
 
 
 class MessageChannel(Enum):
@@ -21,7 +22,7 @@ class BaseProgram(QObject):
     update_control_panel_signal = Signal()
     update_window_title_signal = Signal(str)
 
-    def __init__(self, item: QStandardItem):
+    def __init__(self, item: "Item"):
         super().__init__()
         self.item = item
 

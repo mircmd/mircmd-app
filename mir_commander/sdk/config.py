@@ -55,5 +55,5 @@ class BaseConfig(BaseModel, abc.ABC):
 
                 with self.path.open("w") as f:
                     f.write(raw_data)
-            except Exception as e:
-                logger.error("Failed to dump config to %s: %s", self.path, e)
+            except Exception:
+                logger.exception("Failed to dump config to %s", self.path)

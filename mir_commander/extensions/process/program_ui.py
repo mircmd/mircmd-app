@@ -18,8 +18,10 @@ logger = logging.getLogger(__name__)
 
 
 class _Program(Protocol):
-    package: Any
     send_message_signal: Any
+
+    @property
+    def package(self) -> Any: ...
 
     def action_event(self, action: str, data: dict[str, Any], instance_index: int) -> None: ...
 

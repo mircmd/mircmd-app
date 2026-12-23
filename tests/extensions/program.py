@@ -104,6 +104,9 @@ def act(window: int, name: str):
             {"type": "node_replace", "window": window, "node": root, "seg": None, "src": 0, "len": 0, "details": None}
         )
         notify(window, f"emptied {reply['ok']} {reply.get('error')}")
+    elif name == "writecrash":
+        write(window, root, b"\x0b")
+        os.abort()
     elif name == "crash":
         os.abort()
     elif name == "hang":

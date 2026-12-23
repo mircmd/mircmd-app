@@ -1,6 +1,7 @@
-"""Windows of program extensions: one process for all windows, frames, the panel, writes, crashes, hangs."""
+"""Windows of program extensions: a process for every window, frames, the panel, writes, crashes, hangs."""
 
 import struct
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,7 +15,12 @@ from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.process import process as process_module
 from mir_commander.extensions.process.control_panel import ProcessControlPanel
-from mir_commander.extensions.process.program import ProcessProgram, ProgramPackage, ProgramProcess
+from mir_commander.extensions.process.program import (
+    ProcessProgram,
+    ProgramPackage,
+    ProgramProcess,
+    extensions_reloaded,
+)
 from mir_commander.item import Item
 from tests.helpers import make_package, pump
 from tests.test_keys import key_event
@@ -53,6 +59,11 @@ class Window:
         _, _, _, offset = self.view.frame
         return struct.unpack_from("<I", self.program.frame.view(offset, 4))[0]
 
+    def popen(self) -> subprocess.Popen:
+        process = self.program.process._process
+        assert process is not None and process._popen is not None
+        return process._popen
+
     def act(self, name: str):
         self.program.action_event(f"{name}:click", {}, 0)
 
@@ -76,36 +87,35 @@ def node(data: bytes = b"\x80root") -> Item:
     return root
 
 
-def test_windows_of_a_program_share_one_process_and_draw_their_frames(package):
+def test_every_window_has_its_own_process_and_draws_its_frames(package):
     first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
-    assert len(ProgramProcess.running) == 1 and len(ProgramProcess.running["test:program"].windows) == 2
+    assert first.popen().pid != second.popen().pid and len(ProgramProcess.running) == 2
     assert first.pixel() == 0xFF800000 and second.pixel() == 0xFF200000
 
 
-def test_a_closed_window_frees_its_frame_and_the_program_hears_nothing_more_of_it(package):
+def test_a_closed_window_frees_its_frame_and_ends_its_process(package):
     first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
     second.view.setFocus()
     assert pump(lambda: second.view.hasFocus() and second.view.inflight is None)
-    frame = second.program.frame
+    frame, popen = second.program.frame, second.popen()
     second.close()  # the window loses the focus after close_window, and is hidden
     assert frame.fd is None and frame.map.closed
-    # The test program dies on a message about a window it does not know: that would stop the first window too.
-    assert not pump(lambda: first.view.state != "running", 1.0)
-    process = ProgramProcess.running["test:program"]._process
-    assert process is not None
+    assert pump(lambda: list(ProgramProcess.running) == [first.program.window_id])
+    assert popen.returncode == 0  # the test program dies on a message about a window that it has closed
+    assert first.view.state == "running"
     first.close()
     second.close()
-    assert pump(lambda: not process.running) and ProgramProcess.running == {}  # the last window stops it
+    assert pump(lambda: ProgramProcess.running == {})
 
 
 def test_a_window_closed_while_its_frame_is_drawn(package):
     """close_window is a request: the program may still read the nodes of the window for the frame it is drawing."""
     for _ in range(5):
-        first, second = Window(node(b"\x80"), package), Window(node(b"\x20"), package)
-        second.view.request_render()  # a frame in flight: the program reads the window's root for it
-        second.close()
-        assert not pump(lambda first=first: first.view.state != "running", 0.5)
-        first.close()
+        window = Window(node(), package)
+        popen = window.popen()
+        window.view.request_render()  # a frame in flight: the program reads the window's root for it
+        window.close()
+        assert pump(lambda: ProgramProcess.running == {}) and popen.returncode == 0
 
 
 def test_empty_data_replace_a_node(package):
@@ -134,6 +144,15 @@ def test_writes_without_a_commit_are_announced_anyway(package):
     window.act("nocommit")
     assert window.wait_message("after the write")
     assert window.changes == [(item.get_id(), None)] and bytes(item.get_data())[:1] == b"\x09"
+
+
+def test_a_write_is_announced_when_its_process_crashes(package):
+    item = node()
+    writer, reader = Window(item, package), Window(item, package)
+    writer.program.node_changed_signal.connect(reader.program.node_changed_event)
+    writer.act("writecrash")
+    assert pump(lambda: writer.view.state == "stopped") and writer.changes == [(item.get_id(), None)]
+    assert pump(lambda: reader.pixel() == 0xFF0B0000)
 
 
 @pytest.fixture
@@ -329,33 +348,45 @@ def test_a_wrong_start_is_shown_with_its_reason(qapp, tmp_path, monkeypatch, hel
 
 def test_at_the_exit_the_process_ends_by_itself(package):
     """The end of the channel is enough: SIGTERM comes only if the process does not end in time."""
-    Window(node(), package)
-    process = ProgramProcess.running["test:program"]._process
-    assert process is not None and process._popen is not None
-    popen = process._popen
+    popen = Window(node(), package).popen()
     ProgramProcess.stop_all()
     assert popen.returncode == 0
 
 
 def test_a_crash_leaves_the_last_frame_and_a_restart(package):
-    window = Window(node(), package)
+    window, other = Window(node(), package), Window(node(), package)
     window.act("crash")
     assert pump(lambda: window.view.state == "stopped")
     assert "Program crashed: killed by signal SIGABRT" in window.overlay_text()
     assert window.view.frame is not None  # the last frame stays
+    other.act("read")
+    assert other.wait_message("read 128") and other.view.state == "running"  # the crash concerns one window only
     window.button("Restart").click()
     assert pump(lambda: window.view.state == "running") and pump(lambda: window.pixel() == 0xFF800000)
 
 
 def test_a_hang_is_shown_and_stopped_by_the_user(package):
-    window = Window(node(), package)
+    window, other = Window(node(), package), Window(node(), package)
     window.act("hang")
     window.view.request_render()  # a request the program does not answer
     assert pump(lambda: window.view.busy, 5)
+    other.act("read")
+    assert other.wait_message("read 128") and not other.view.busy  # the hang concerns one window only
     assert "Program is not responding" in window.overlay_text()
     window.button("Stop").click()
     assert pump(lambda: window.view.state == "stopped")
     assert "Restart" in [b.text() for b in window.view.findChildren(QPushButton) if b.isVisible()]
+
+
+def test_a_hanging_process_of_a_closed_window_is_stopped_by_the_host(package):
+    before, after = Window(node(), package), Window(node(), package)
+    for window in (before, after):
+        window.act("hang")
+    before.close()  # before the host has noticed the hang
+    after.view.request_render()
+    assert pump(lambda: after.view.busy, 5)
+    after.close()
+    assert pump(lambda: ProgramProcess.running == {}, 5)
 
 
 def test_a_window_the_program_cannot_open(package):
@@ -366,9 +397,8 @@ def test_a_window_the_program_cannot_open(package):
 
 
 def test_a_new_version_restarts_the_windows(package, tmp_path):
-    window = Window(node(), package)
-    old = ProgramProcess.running["test:program"]._process
-    ProgramProcess.running["test:program"].reload(package)
-    assert pump(lambda: ProgramProcess.running["test:program"]._process is not old)
-    assert pump(lambda: window.view.state == "running")
+    windows = [Window(node(), package), Window(node(), package)]
+    old = {window.popen().pid for window in windows}
+    extensions_reloaded({"test:program"}, set(), {"test:program": package})
+    assert pump(lambda: all(w.view.state == "running" and w.popen().pid not in old for w in windows))
     assert Path(package.executable).exists()

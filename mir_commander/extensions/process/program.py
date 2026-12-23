@@ -1,6 +1,6 @@
 """Programs: windows whose content an extension process draws (docs/extensions/README.md, "Программы").
 
-- One process serves all windows of a program extension (ProgramProcess): they share, e.g., its GPU device.
+- Every window has a process of its own (ProgramProcess): a crash or a long computation concerns that window only.
 - A window (ProcessProgram) gets the subtree of the node it was opened on, without data; the program reads the
   data by id (leases, see process.py) and gets the changes of the subtree as `tree_changed`.
 - The program draws into a frame segment of the window: two frames, the window shows one while the program draws
@@ -10,7 +10,8 @@
   from its staging buffer, the host writes them and notifies the other windows with the program's details. A write
   into bytes other processes lease waits for their release (locks.py).
 - The host never interrupts a program: a window without an answer for a while says so and offers "Stop"; a
-  stopped process leaves its last frame with "Restart" and "Close".
+  stopped process leaves its last frame with "Restart" and "Close". The process of a closed window that does not
+  answer is stopped by the host.
 """
 
 import itertools
@@ -81,15 +82,10 @@ def _frame_half() -> int:
 
 
 class ProgramProcess:
-    """The process of a program extension and the windows it serves."""
+    """The process of a program window. A new one replaces it after a crash, a Stop or a reload of the extension."""
 
-    running: ClassVar[dict[str, "ProgramProcess"]] = {}  # by extension id
-
-    @classmethod
-    def of(cls, package: ProgramPackage) -> "ProgramProcess":
-        if (process := cls.running.get(package.metadata.id)) is None:
-            process = cls.running[package.metadata.id] = cls(package)
-        return process
+    # By window id, until the window is closed and the process has ended.
+    running: ClassVar[dict[int, "ProgramProcess"]] = {}
 
     @classmethod
     def stop_all(cls):
@@ -97,7 +93,7 @@ class ProgramProcess:
         by themselves, all of them at once; then the rest are asked to end."""
         processes = [p._process for p in cls.running.values() if p._process is not None]
         for program in cls.running.values():
-            program.windows.clear()
+            program.window, program._dirty = None, {}  # nobody is told anything any more
         for process in processes:
             process.stop()
         deadline = time.monotonic() + EXIT_GRACE_S
@@ -105,40 +101,67 @@ class ProgramProcess:
             process.terminate(deadline)
         cls.running.clear()
 
-    def __init__(self, package: ProgramPackage):
+    def __init__(self, window: "ProcessProgram", package: ProgramPackage):
         self.package = package
-        self.windows: dict[int, ProcessProgram] = {}
+        self.window: ProcessProgram | None = window  # None once it is closed
+        self._window_id = window.window_id
+        # The closed window until the process has ended: the program may still read its nodes for a frame.
+        self._closing: ProcessProgram | None = None
         self._process: ExtensionProcess | None = None
-        self._dirty: dict[int, tuple[ProcessProgram, Item]] = {}  # written without node_commit, by node id
-        # Windows the program has not yet answered close_window for: it may still read their nodes for a frame.
-        self._closing: dict[int, ProcessProgram] = {}
+        self._dirty: dict[int, ProcessProgram] = {}  # the window, by the id of a node written without node_commit
         self._restart_when_stopped = False
 
     # --- lifecycle --------------------------------------------------------------------------------------
-    def open_window(self, window: "ProcessProgram"):
-        self.windows[window.window_id] = window
-        if self._start():
-            self._open(window)
-
-    def close_window(self, window: "ProcessProgram"):
-        """close_window is a request: until the program answers it, it may still draw a frame of the window and read
-        its nodes. Then the frame segment is dropped and, after the last window, the channel closed."""
-        if self.windows.pop(window.window_id, None) is None:
+    def open(self):
+        """Starts the process and opens the window in it."""
+        window = self.window
+        if window is None:
             return
-        if not self.windows and ProgramProcess.running.get(self.package.metadata.id) is self:
-            del ProgramProcess.running[self.package.metadata.id]
-        process = self._process
+        self.running[self._window_id] = self
+        try:
+            self._process = self._start()
+        except OSError as error:
+            name = self.package.metadata.name
+            logger.error("[%s] cannot start: %s", self.package.metadata.id, error)
+            window.view.show_state("stopped", window.tr("{} cannot start: {}").format(name, error))
+            return
+        window.view.show_state("starting", window.tr("Starting…"))
+        self._process.send_segment(window.frame, writable=True)
+        message = {
+            "type": "open_window",
+            "window": self._window_id,
+            "tree": tree.node_json(window.root),
+            "writable": self.package.writable,
+            "frame": {"seg": window.frame.id, "size": window.frame.size, "format": FRAME_FORMAT},
+        }
+        self.request(message, window.opened)
+
+    def _start(self) -> ExtensionProcess:
+        package = self.package
+        process = ExtensionProcess(package.metadata.id, package.executable, "program", package.root, package.protocol)
+        process.find_node = self._find_node
+        process.on_message = self._on_message
+        process.finished.connect(lambda reason, _by_host: self._on_finished(process, reason))
+        process.busy_changed.connect(self._on_busy)
+        process.start()
+        return process
+
+    def close(self):
+        """The window is closed. close_window is a request: until the program answers it, it may still draw a frame of
+        the window and read its nodes. Then the channel is closed, and the process ends by itself. Without its window
+        the user could not stop a program that does not answer, so the host does (see also _on_busy)."""
+        window, process = self.window, self._process
+        if window is None:
+            return
+        self.window = None
         if process is None:
+            self.running.pop(self._window_id, None)
             return
-        self._closing[window.window_id] = window
-
-        def closed(_reply: dict[str, Any]):
-            self._closing.pop(window.window_id, None)
-            process.drop_segment(window.frame.id)
-            if not self.windows and not self._closing:
-                process.stop()
-
-        self.request({"type": "close_window", "window": window.window_id}, closed)
+        self._closing = window
+        if process.busy:
+            process.kill()
+            return
+        self.request({"type": "close_window", "window": self._window_id}, lambda _reply: process.stop())
 
     def stop(self):
         """The user's Stop: the process ends at once."""
@@ -146,79 +169,45 @@ class ProgramProcess:
             self._process.kill()
 
     def restart(self):
-        """A new process for all the windows (after a crash, a Stop, or a new version of the package)."""
+        """A new process for the window (after a crash, a Stop, or a new version of the package)."""
         if self._process is not None and self._process.running:
             self._restart_when_stopped = True
             self._process.stop()
-            return
-        if self._start():
-            for window in self.windows.values():
-                self._open(window)
+        else:
+            self.open()
 
     def reload(self, package: ProgramPackage):
-        """A new version of the package: the windows open again in a process of it."""
+        """A new version of the package: the window opens again in a process of it."""
         self.package = package
-        for window in self.windows.values():
-            window.package = package
         self.restart()
 
     def remove(self):
-        """The package is gone: its windows say so."""
-        ProgramProcess.running.pop(self.package.metadata.id, None)
-        for window in self.windows.values():
-            window.view.show_state("removed", window.tr("The extension was removed"))
+        """The package is gone: the window says so."""
+        if self.window is not None:
+            self.window.view.show_state("removed", self.window.tr("The extension was removed"))
         if self._process is not None:
             self._process.stop()
-
-    def _start(self) -> bool:
-        if self._process is not None and self._process.running:
-            return True
-        package = self.package
-        process = ExtensionProcess(package.metadata.id, package.executable, "program", package.root, package.protocol)
-        process.find_node = self._find_node
-        process.on_message = self._on_message
-        process.finished.connect(lambda reason, _by_host: self._on_finished(process, reason))
-        process.busy_changed.connect(self._on_busy)
-        try:
-            process.start()
-        except OSError as error:
-            logger.error("[%s] cannot start: %s", package.metadata.id, error)
-            for window in self.windows.values():
-                window.view.show_state("stopped", window.tr("{} cannot start: {}").format(package.metadata.name, error))
-            return False
-        self._process = process
-        return True
-
-    def _open(self, window: "ProcessProgram"):
-        assert self._process is not None
-        window.view.show_state("starting", window.tr("Starting…"))
-        self._process.send_segment(window.frame, writable=True)
-        message = {
-            "type": "open_window",
-            "window": window.window_id,
-            "tree": tree.node_json(window.root),
-            "writable": self.package.writable,
-            "frame": {"seg": window.frame.id, "size": window.frame.size, "format": FRAME_FORMAT},
-        }
-        self.request(message, window.opened)
 
     def _on_finished(self, process: ExtensionProcess, reason: str):
         if process is not self._process:
             return
-        self._process, self._dirty, self._closing = None, {}, {}
-        if self._restart_when_stopped:
-            self._restart_when_stopped = False
-            self.restart()
-            return
-        for window in self.windows.values():
-            if window.view.state != "removed":
-                window.view.show_state(
-                    "stopped", window.tr("{} crashed: {}").format(self.package.metadata.name, reason)
-                )
+        self._announce_writes()  # what it has written stays: the other windows show it
+        self._process, self._closing = None, None
+        restart, self._restart_when_stopped = self._restart_when_stopped, False
+        window = self.window
+        if window is None:
+            self.running.pop(self._window_id, None)
+        elif restart:
+            self.open()
+        elif window.view.state != "removed":
+            text = window.tr("{} crashed: {}").format(self.package.metadata.name, reason)
+            window.view.show_state("stopped", text)
 
     def _on_busy(self, busy: bool):
-        for window in self.windows.values():
-            window.view.set_busy(busy)
+        if self.window is not None:
+            self.window.view.set_busy(busy)
+        elif busy:
+            self.stop()
 
     # --- messages ---------------------------------------------------------------------------------------
     def send(self, message: dict[str, Any]):
@@ -236,10 +225,8 @@ class ProgramProcess:
         self._process.request(message, answered)
 
     def _find_node(self, node_id: int) -> "Item | None":
-        for window in [*self.windows.values(), *self._closing.values()]:
-            if (item := tree.find(window.root, node_id)) is not None:
-                return item
-        return None
+        window = self._closing if self.window is None else self.window
+        return tree.find(window.root, node_id) if window is not None else None
 
     def _on_message(self, message: dict[str, Any]):
         process = self._process
@@ -254,8 +241,8 @@ class ProgramProcess:
         if kind not in _WINDOW_MESSAGES and kind != "notify":
             process.refuse(message)
             return
-        window = self.windows.get(message.get("window", -1))
-        if window is None:
+        window = self.window
+        if window is None or message.get("window") != self._window_id:
             process.reply_error(message, "invalid", f"no window {message.get('window')}")
         elif kind == "notify":
             window.notify(message.get("channel"), str(message.get("text")))
@@ -304,7 +291,7 @@ class ProgramProcess:
                 process.reply_error(message, "invalid", str(error))
                 return
             item.data_written()
-            self._dirty[item.get_id()] = (window, item)
+            self._dirty[item.get_id()] = window
             process.reply(message, version=item.get_version())
 
         def refuse():
@@ -334,7 +321,7 @@ class ProgramProcess:
 
     def _announce_writes(self):
         dirty, self._dirty = self._dirty, {}
-        for node_id, (window, _) in dirty.items():
+        for node_id, window in dirty.items():
             self._end_writes(node_id)
             window.node_changed_signal.emit(node_id, None)
 
@@ -386,20 +373,23 @@ class ProcessProgram(BaseProgram):
     def __init__(self, item: Item, package: ProgramPackage):
         super().__init__(item)
         self.root = item
-        self.package = package
         self.window_id = next(self._window_ids)
+        self._process = ProgramProcess(self, package)
         half = _frame_half()
         self.frame = Segment(2 * half)
         self.frame_half = half
         self._shown: Item = item  # the node of the subtree the window shows now: its title
         self.view = ProgramView(self)
         self.ui = ProgramUi(self, self.view)
-        self._process = ProgramProcess.of(package)
-        self._process.open_window(self)
+        self._process.open()
 
     @property
     def process(self) -> ProgramProcess:
         return self._process
+
+    @property
+    def package(self) -> ProgramPackage:
+        return self._process.package
 
     def get_widget(self) -> QWidget:
         return self.view
@@ -464,7 +454,7 @@ class ProcessProgram(BaseProgram):
     def close_event(self):
         """The window is closed: after close_window the program hears nothing about it, and its frame is freed."""
         self.view.closed()
-        self._process.close_window(self)
+        self._process.close()
         self.frame.close()
 
     def show_node(self, item: Item):
@@ -710,8 +700,9 @@ class _Overlay(QWidget):
 
 def extensions_reloaded(changed: set[str], removed: set[str], packages: dict[str, ProgramPackage]):
     """After the extensions were read again: windows of changed programs open in new processes."""
-    for extension_id, process in list(ProgramProcess.running.items()):
+    for program in list(ProgramProcess.running.values()):
+        extension_id = program.package.metadata.id
         if extension_id in removed or extension_id not in packages:
-            process.remove()
+            program.remove()
         elif extension_id in changed:
-            process.reload(packages[extension_id])
+            program.reload(packages[extension_id])

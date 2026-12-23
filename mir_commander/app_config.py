@@ -114,6 +114,11 @@ class AppConfig(BaseConfig):
     project_window: ProjectWindowConfig = ProjectWindowConfig()
     settings: SettingsConfig = SettingsConfig()
     import_file_rules: ImportFileRulesConfig = ImportFileRulesConfig()
+    default_programs: dict[str, str] = Field(
+        default_factory=dict,
+        description="Programs that open nodes by default: ids of programs by node types "
+        "(e.g., 'mircmd:chemistry:volume_cube': 'mircmd:chemistry-molecular-visualizer')",
+    )
     updates: UpdatesConfig = UpdatesConfig()
 
 

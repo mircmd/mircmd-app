@@ -626,4 +626,23 @@
         <translation>Настройки (JSON)</translation>
     </message>
 </context>
+<context>
+    <name>OpenItemDialog</name>
+    <message>
+        <source>Open &quot;{}&quot; With</source>
+        <translation>Открыть «{}» в программе</translation>
+    </message>
+    <message>
+        <source>Always use this program to open objects of this type</source>
+        <translation>Всегда открывать объекты этого типа в этой программе</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Открыть</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+</context>
 </TS>

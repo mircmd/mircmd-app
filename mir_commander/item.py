@@ -73,8 +73,5 @@ class Item(QStandardItem):
     def get_supported_programs(self) -> list[ProgramExtension]:
         return cast("Application", QApplication.instance()).program.get_supported_programs(self.get_type())
 
-    def get_default_program(self) -> ProgramExtension | None:
-        return None
-
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(id={self._id}, name={self.text()})"

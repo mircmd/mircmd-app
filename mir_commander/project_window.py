@@ -27,9 +27,11 @@ from mir_commander.docks.console_dock import ConsoleDock
 from mir_commander.docks.program_control_panel import ProgramControlPanelDock
 from mir_commander.docks.project_dock.project_dock import ProjectDock
 from mir_commander.export_item_dialog import ExportFileDialog
+from mir_commander.extensions.extensions_manager import ProgramExtension
 from mir_commander.extensions.process.files import ImportJob
 from mir_commander.item import Item
 from mir_commander.mdi_area import MdiArea
+from mir_commander.open_item_dialog import OpenItemDialog
 from mir_commander.project_config import ProjectConfig
 from mir_commander.sdk.base_program import MessageChannel
 from mir_commander.settings.settings_dialog import SettingsDialog
@@ -413,6 +415,27 @@ class ProjectWindow(QMainWindow):
         if dialog.exec() == QFileDialog.DialogCode.Accepted:
             for file_path in dialog.selectedFiles():
                 self.import_file(Path(file_path), parent)
+
+    def open_item(self, item: Item):
+        """Open the item in the default program for its type; without one, in the program the user chooses."""
+        programs = item.get_supported_programs()
+        program_id = self.app_config.default_programs.get(item.get_type())
+        if program_id not in {program.manifest.metadata.id for program in programs}:
+            if program_id is not None:
+                logger.warning("Default program %s cannot open nodes of type %s", program_id, item.get_type())
+            program_id = self._choose_program(item, programs)
+        if program_id is not None:
+            self.mdi_area.open_program(item, program_id)
+
+    def _choose_program(self, item: Item, programs: list[ProgramExtension]) -> str | None:
+        """Ask the user which program opens the item and remember it as the default one if the user says so."""
+        dialog = OpenItemDialog(item, programs, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.program_id is None:
+            return None
+        if dialog.always_use:
+            self.app_config.default_programs[item.get_type()] = dialog.program_id
+            self.app_config.dump()
+        return dialog.program_id
 
     def export_file(self, item: Item):
         file_exporter = cast("Application", QApplication.instance()).file_exporter

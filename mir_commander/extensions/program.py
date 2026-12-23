@@ -6,11 +6,11 @@ class Program:
         self._extensions_manager = extensions_manager
 
     def get_supported_programs(self, node_type: str) -> list[ProgramExtension]:
-        programs: list[ProgramExtension] = []
-        for program in self._extensions_manager.get_programs():
-            if node_type in program.supported_node_types:
-                programs.append(program)
-        return programs
+        """The programs that open nodes of the type, sorted by name."""
+        programs = [
+            program for program in self._extensions_manager.get_programs() if node_type in program.supported_node_types
+        ]
+        return sorted(programs, key=lambda program: program.manifest.metadata.name.casefold())
 
     def get_programs(self) -> list[ProgramExtension]:
         return list(self._extensions_manager.get_programs())

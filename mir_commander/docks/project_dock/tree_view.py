@@ -54,7 +54,7 @@ class TreeView(QTreeView):
         def trigger(program_id: str) -> Callable[[], None]:
             return lambda: self.open_item.emit(item, program_id)
 
-        if programs := sorted(item.get_supported_programs(), key=lambda x: x.manifest.metadata.name):
+        if programs := item.get_supported_programs():
             open_with_menu = QMenu(self.tr("Open With"))
             for program in programs:
                 action = QAction(text=program.manifest.metadata.name, parent=open_with_menu)
@@ -66,8 +66,8 @@ class TreeView(QTreeView):
 
     def _item_double_clicked(self, index: QModelIndex):
         item: Item = cast(Item, self._model.itemFromIndex(index))
-        if item.get_default_program():
-            self.open_item.emit(item, item.get_default_program())
+        if item.get_supported_programs():
+            cast("Application", QApplication.instance()).project_window.open_item(item)
         else:
             self.setExpanded(index, not self.isExpanded(index))
 

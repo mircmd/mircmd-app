@@ -625,4 +625,23 @@
         <translation>Settings (JSON)</translation>
     </message>
 </context>
+<context>
+    <name>OpenItemDialog</name>
+    <message>
+        <source>Open &quot;{}&quot; With</source>
+        <translation>Open &quot;{}&quot; With</translation>
+    </message>
+    <message>
+        <source>Always use this program to open objects of this type</source>
+        <translation>Always use this program to open objects of this type</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+</context>
 </TS>

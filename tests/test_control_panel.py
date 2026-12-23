@@ -423,18 +423,18 @@ def test_group_box_holds_a_layout(qapp, tmp_path):
 
 def test_combo_box(qapp, tmp_path):
     """The program gets the value of an item, the user sees its text: translating the text changes nothing."""
-    items = [{"value": "ball", "text": "Шаростержневая"}, {"value": "wire", "text": "Каркас"}]
+    items = [{"value": "ball", "text": "Ball and stick"}, {"value": "wire", "text": "Wireframe"}]
     item = {"type": "combo_box", "id": "style", "items": items, "current": "wire", "on_change": "set"}
     builder, widget, events = view(tmp_path, item)
-    assert widget.currentText() == "Каркас"
+    assert widget.currentText() == "Wireframe"
     widget.setCurrentIndex(0)
     assert events == [("style:set", {"style": "ball", "previous": "wire"})]
     events.clear()
-    new = [*items, {"value": "dots", "text": "Точки"}]
+    new = [*items, {"value": "dots", "text": "Dots"}]
     builder.patch([{"op": "set", "id": "style", "props": {"items": new, "current": "dots"}}])
-    assert widget.currentText() == "Точки" and widget.count() == 3 and not events
+    assert widget.currentText() == "Dots" and widget.count() == 3 and not events
     with pytest.raises(ValidationError, match="is not the value of an item"):
-        Root.model_validate({"item": {**item, "current": "Каркас"}})
+        Root.model_validate({"item": {**item, "current": "Wireframe"}})
     with pytest.raises(ValidationError, match="repeat"):
         Root.model_validate({"item": {**item, "items": [items[0], items[0]], "current": "ball"}})
 

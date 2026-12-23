@@ -1,4 +1,4 @@
-"""Node data under a lease does not change (docs/extensions/README.md, "Аренда"): a lease is a shared lock of the
+"""Node data under a lease does not change (docs/extensions/README.md, "Lease"): a lease is a shared lock of the
 node's bytes, a write into them an exclusive one, as PostgreSQL treats the pages of its shared buffers and SQLite its
 database file.
 

@@ -1,4 +1,4 @@
-"""Import and export of files by extension processes (docs/extensions/README.md, "Импорт", "Экспорт").
+"""Import and export of files by extension processes (docs/extensions/README.md, "Import", "Export").
 
 An import tries the importers one by one, a new process each: the first that answers "done" wins. The nodes
 it adds lie in staging buffers it wrote; once the process has exited, nobody writes there any more, and the

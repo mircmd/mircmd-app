@@ -1,4 +1,4 @@
-"""manifest.yaml of an extension package (docs/extensions/README.md, "Пакет и манифест")."""
+"""manifest.yaml of an extension package (docs/extensions/README.md, "Package and manifest")."""
 
 from enum import Enum
 from typing import Literal, Self

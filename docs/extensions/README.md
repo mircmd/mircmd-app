@@ -1,466 +1,474 @@
-# Расширения-процессы, протокол v1
+# Extension processes, protocol v1
 
-Расширение — исполняемый файл, который хост запускает отдельным процессом. Данные объектов проекта
-(узлов) лежат в RAM в одном экземпляре — в shared memory хоста — и отображаются в процесс расширения
-только для чтения. Интерфейс вне окна программы расширение не рисует, а описывает JSON-конфигом UI DSL,
-и его строит хост.
+An extension is an executable that the host runs as a separate process. The data of the project's objects
+(nodes) is kept in RAM in a single copy, in the host's shared memory, and is mapped into the extension's
+process read-only. An extension does not draw the interface outside its program window: it describes that
+interface with a JSON config (UI DSL), and the host builds it.
 
-| вид              | что делает                                         | сколько процессов                         |
+| kind             | what it does                                       | how many processes                        |
 |------------------|----------------------------------------------------|-------------------------------------------|
-| `file_importer`  | читает файл и создаёт узлы                         | один на импортируемый файл                |
-| `file_exporter`  | пишет узел в файл                                  | один на экспорт                           |
-| `program`        | окно, которое показывает или правит поддерево узлов | один на окно                              |
-| `icons`          | иконки типов узлов, без кода                       | нет                                       |
+| `file_importer`  | reads a file and creates nodes                     | one per imported file                     |
+| `file_exporter`  | writes a node to a file                            | one per export                            |
+| `program`        | a window that shows or edits a subtree of nodes    | one per window                            |
+| `icons`          | icons of node types, no code                       | none                                      |
 
-Код хоста: `mir_commander/extensions/process/`, данные узлов — `mir_commander/node_data.py`.
-SDK для авторов расширений на Rust — репозиторий `mircmd-api-extensions`, крейт `sdk`.
+The host's code is in `mir_commander/extensions/process/`, the node data in `mir_commander/node_data.py`.
+The Rust SDK for extension authors is the crate `sdk` of the `mircmd-api-extensions` repository.
 
-Поддерживаются macOS и Linux. Windows пока не поддерживается: хост сообщает об этом при загрузке
-расширения (в протоколе для Windows предусмотрены pipe и `DuplicateHandle`, см. «Windows»).
+macOS and Linux are supported. Windows is not supported yet: the host says so when it loads an extension
+(the protocol provides for pipes and `DuplicateHandle` on Windows, see "Support for Windows").
 
-## Пакет и манифест
+## Package and manifest
 
 ```
-<издатель>/<расширение>/          ~/.config/mircmd/extensions/...
+<publisher>/<extension>/          ~/.config/mircmd/extensions/...
   manifest.yaml
-  bin/macos-arm64/<файл>           исполняемые файлы, по одному на платформу
-  bin/linux-x86_64/<файл>
-  ...                              любые файлы расширения: схемы, ресурсы
+  bin/macos-arm64/<file>           executables, one per platform
+  bin/linux-x86_64/<file>
+  ...                              any files of the extension: schemas, resources
 ```
 
 ```yaml
 type: program                 # file_importer | file_exporter | program | icons
-protocol: 1                   # версия протокола, на которой хост говорит с процессом
-min_host_version: 0.3.0       # самый старый Mir Commander, у которого есть всё, чем пакет пользуется
+protocol: 1                   # the version of the protocol the host speaks to the process
+min_host_version: 0.3.0       # the oldest Mir Commander that has everything the package uses
 metadata:
   name: Molecular Visualizer
   version: 1.0.0
-  publisher: Mir Commander Team   # кто сделал пакет, в свободной форме: так его показывает список расширений
+  publisher: Mir Commander Team   # who made the package, free text: shown as is in the list of extensions
   description: ...
-executable:                   # у icons нет; ключ — платформа
+executable:                   # icons have none; the key is the platform
   macos-arm64: bin/macos-arm64/molecular-visualizer
   linux-x86_64: bin/linux-x86_64/molecular-visualizer
-program:                      # только у program
+program:                      # only for program
   supported_node_types: [mircmd:chemistry:atomic_coordinates]
-  capabilities: [project.write]          # единственное право: запись в узлы
-  control_panel: {apply_for_all: true}   # есть контрольная панель
-file_importer:                # только у file_importer
-  extensions: [.xyz, .cube]   # с этих расширений файла импортёр пробуют первым
-file_exporter:                # только у file_exporter
+  capabilities: [project.write]          # the only capability: writing to nodes
+  control_panel: {apply_for_all: true}   # there is a control panel
+file_importer:                # only for file_importer
+  extensions: [.xyz, .cube]   # for files with these extensions the importer is tried first
+file_exporter:                # only for file_exporter
   formats:
     - id: xyz
       name: XYZ
       extensions: [xyz]
       supported_node_types: [mircmd:chemistry:atomic_coordinates]
-      settings_schema: schemas/xyz.schema.json   # JSON Schema настроек, путь внутри пакета
+      settings_schema: schemas/xyz.schema.json   # JSON Schema of the settings, a path inside the package
 ```
 
-- **id пакета** — `<издатель>:<расширение>` по именам каталогов, например `mircmd:molecular-visualizer`; в
-  манифесте его нет. Символа `:` в именах этих каталогов быть не может: строки из частей, соединённых через
-  `:`, делятся по нему без оглядки (так же устроены действия UI DSL `"<id>:<действие>"`).
-- **Минимальная версия хоста.** Если Mir Commander старше `min_host_version`, пакет не загружается, и ошибка
-  называет нужную версию. Верхней границы нет: несовместимость задаёт версия протокола.
-- **Версии** — `metadata.version` и `min_host_version` — три числа `MAJOR.MINOR.PATCH`, например `1.10.0`;
-  сравниваются как числа: `0.10.0` новее `0.9.0`. Частей semver после `-` и `+` (`1.0.0-beta.1`) пока нет.
-- Платформа — ключ `executable`: `macos-arm64`, `macos-x86_64`, `linux-arm64`, `linux-x86_64`,
-  `windows-x86_64`, `windows-arm64`. Другой ключ — ошибка манифеста.
-- Проверка пакета при загрузке: манифест по схеме (лишние поля — ошибка, в том числе в `metadata`, и
-  `metadata.id` тоже; секция ровно своего вида; у `icons` нет `executable`, у остальных он есть),
-  исполняемый файл для текущей платформы есть, лежит внутри пакета после разрешения ссылок, у него стоит
-  бит исполнения; на macOS у него нет атрибута карантина `com.apple.quarantine` (иначе Gatekeeper не даст
-  его запустить); ссылок за пределы пакета нет. Битый пакет — ошибка только этого пакета.
-- `icons`: рядом с манифестом лежит `extension.json` — словарь «тип узла → путь к картинке».
-- Рабочий каталог процесса — каталог пакета.
+- **The package id** is `<publisher>:<extension>`, from the names of the directories, for example
+  `mircmd:molecular-visualizer`; it is not in the manifest. The names of these directories cannot contain `:`:
+  strings made of parts joined with `:` are split at it without further checks (the actions of UI DSL,
+  `"<id>:<action>"`, work the same way).
+- **Minimum host version.** If Mir Commander is older than `min_host_version`, the package is not loaded, and the
+  error names the version needed. There is no upper bound: incompatibility is expressed by the protocol version.
+- **Versions**, `metadata.version` and `min_host_version`, are three numbers `MAJOR.MINOR.PATCH`, for example
+  `1.10.0`; they are compared as numbers: `0.10.0` is newer than `0.9.0`. The semver parts after `-` and `+`
+  (`1.0.0-beta.1`) are not supported yet.
+- The platform is the key of `executable`: `macos-arm64`, `macos-x86_64`, `linux-arm64`, `linux-x86_64`,
+  `windows-x86_64`, `windows-arm64`. Any other key is an error of the manifest.
+- What is checked when a package is loaded: the manifest matches the schema (extra fields are an error, also in
+  `metadata`, and so is `metadata.id`; there is exactly the section of the package's own kind; `icons` have no
+  `executable`, the other kinds have one); the executable for the current platform exists, is inside the package
+  after links are resolved, and has the execute bit; on macOS it has no quarantine attribute
+  `com.apple.quarantine` (otherwise Gatekeeper would not let it run); no link leads outside the package. A broken
+  package is an error of that package only.
+- `icons`: next to the manifest there is `extension.json`, a dictionary "node type → path to the picture".
+- The working directory of the process is the package directory.
 
-### macOS: подпись
+### macOS: signing
 
-Нативный код на Apple Silicon должен быть подписан. Линкер при сборке arm64 ставит подпись ad hoc сам,
-поэтому собранное локально расширение запускается. Скачанный архив получает атрибут карантина, и
-Gatekeeper запустит его, только если файл подписан Developer ID и нотаризован.
+Native code must be signed on Apple Silicon. The linker adds an ad hoc signature itself when it builds for arm64,
+so an extension built locally runs. A downloaded archive gets the quarantine attribute, and Gatekeeper runs the
+file only if it is signed with a Developer ID and notarized.
 
-## Канал
+## Channel
 
-Хост создаёт пару Unix-сокетов (`SOCK_STREAM`) и передаёт процессу один конец. Номер дескриптора — в
-переменной окружения `MIRCMD_IPC_FD`. `stdin` процесса закрыт, `stdout` и `stderr` хост пишет в журнал.
+The host creates a pair of Unix sockets (`SOCK_STREAM`) and passes one end to the process. The number of the
+descriptor is in the environment variable `MIRCMD_IPC_FD`. The `stdin` of the process is closed; the host writes
+its `stdout` and `stderr` to the log.
 
-Окружение процесса — окружение пользователя без переменных упаковки хоста (`LD_LIBRARY_PATH`,
-`DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, все `QT_*` и `PYTHON*`: иначе расширение загрузило бы библиотеки
-собранного приложения вместо системных) плюс `MIRCMD_IPC_FD`.
+The environment of the process is the user's environment without the variables of the host's packaging
+(`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, all `QT_*` and `PYTHON*`: with them the extension
+would load the libraries of the bundled application instead of the system ones) plus `MIRCMD_IPC_FD`.
 
-- **Кадр сообщения:** длина `u32` little-endian, затем столько байт JSON-объекта в UTF-8. JSON строгий
-  (RFC 8259): `NaN` и `Infinity` — ошибка канала. Сообщение больше 64 МиБ — ошибка канала. Двоичные данные в сообщения не кладутся: они лежат в сегментах.
-- **Целые числа** — id, размеры, смещения, версии — не больше 2^53 − 1: парсеры JSON на JavaScript и части
-  других языков читают числа как `double` и теряют точность после.
-- **Пути** (`path` импорта, `output` экспорта, `path` у `save_image`) — строки JSON, то есть UTF-8. Файл,
-  путь к которому не в UTF-8 (так бывает на Linux), хост расширению не передаёт: такой импорт или экспорт
-  заканчивается ошибкой.
-- **Дескрипторы** приходят с сообщением `segment` через `SCM_RIGHTS`: хост отправляет кадр такого
-  сообщения одним `sendmsg` с одним дескриптором. Получатель складывает дескрипторы из `recvmsg` в
-  очередь и забирает по одному на каждое разобранное сообщение `segment`, по порядку.
-- **Конец канала.** Процесс завершается сам, когда канал закрыт (EOF). Хост закрывает канал, когда
-  расширение больше не нужно: импорт и экспорт закончены, окно программы закрыто, приложение
-  выходит. Так процессы не переживают хост, даже если он упал.
-- **Типы сообщений.** Поле `type` — имя сообщения. Запрос несёт `id` (целое, уникальное у отправителя),
-  ответ на него — `{"type": "reply", "re": <id>, "ok": true, ...}` или
-  `{"type": "reply", "re": <id>, "ok": false, "error": <код>, "text": <пояснение>}`. Коды: `denied` — нет
-  права или сообщение протокола, которое этот вид расширения слать не может; `invalid` — неверные
-  аргументы; `busy` — запись пришлось бы ждать, а процесс держит аренды (раздел «Запись в узлы»);
-  `failed` — ошибка выполнения; `unknown` — сообщения нет в протоколе. Сообщения без `id` —
-  события, ответа на них нет.
-- **Запросы идут в обе стороны** и могут перемежаться: пока хост ждёт ответа на `import`, процесс шлёт
-  свои запросы `staging` и `node_add`.
-- **Таймаутов нет.** Хост не прерывает процесс по времени. Если окно больше 2 с ждёт ответа на запрос,
-  хост показывает «… is not responding» и кнопку «Stop»; остановить процесс может только пользователь.
-  Исключение — процесс закрытого окна (раздел «Окна»): у пользователя этой кнопки уже нет.
+- **Message frame:** the length as a little-endian `u32`, then that many bytes of a JSON object in UTF-8. The JSON
+  is strict (RFC 8259): `NaN` and `Infinity` are a channel error. A message larger than 64 MiB is a channel error.
+  Binary data is never put into messages: it is in the segments.
+- **Integers** (ids, sizes, offsets, versions) are at most 2^53 − 1: the JSON parsers of JavaScript and of some
+  other languages read numbers as `double` and lose precision beyond that.
+- **Paths** (`path` of an import, `output` of an export, `path` of `save_image`) are JSON strings, that is, UTF-8.
+  The host does not pass a file whose path is not UTF-8 (this happens on Linux) to an extension: such an import or
+  export ends with an error.
+- **Descriptors** come with the `segment` message through `SCM_RIGHTS`: the host sends the frame of such a message
+  with a single `sendmsg` that carries one descriptor. The receiver puts the descriptors from `recvmsg` into a
+  queue and takes one for every `segment` message it parses, in order.
+- **End of the channel.** The process ends by itself when the channel is closed (EOF). The host closes the channel
+  when the extension is no longer needed: the import or the export is finished, the program window is closed, the
+  application exits. So the processes do not outlive the host even if it has crashed.
+- **Message types.** The field `type` is the name of the message. A request carries `id` (an integer, unique for
+  the sender), and the answer to it is `{"type": "reply", "re": <id>, "ok": true, ...}` or
+  `{"type": "reply", "re": <id>, "ok": false, "error": <code>, "text": <explanation>}`. The codes: `denied`: no
+  permission, or a message of the protocol that this kind of extension may not send; `invalid`: wrong arguments;
+  `busy`: the write would have to wait while the process holds leases (section "Writing to nodes"); `failed`: an
+  error during execution; `unknown`: there is no such message in the protocol. Messages without `id` are events and
+  are not answered.
+- **Requests go both ways** and may interleave: while the host waits for the answer to `import`, the process sends
+  its own requests `staging` and `node_add`.
+- **There are no timeouts.** The host does not interrupt a process because of time. If a window waits for an answer
+  to a request for more than 2 s, the host shows "… is not responding" and the "Stop" button; only the user can
+  stop the process. The exception is the process of a closed window (section "Program windows"): the user no longer
+  has that button.
 
-### Начало
+### Start
 
-1. Хост шлёт `{"type": "hello", "protocol": 1, "host": "0.3.0", "kind": "program", "platform": "macos-arm64",
-   "locale": "ru-RU", "features": []}`. `protocol` — версия из манифеста пакета; `host` — версия Mir Commander;
-   `locale` — язык интерфейса по BCP 47, через дефис.
-2. Процесс отвечает событием `{"type": "hello", "protocol": 1, "sdk": "rust 0.3.0", "features": []}` — первым
-   своим сообщением. Другое первое сообщение или другая версия протокола — хост останавливает процесс и
-   показывает причину там, где показал бы сбой.
+1. The host sends `{"type": "hello", "protocol": 1, "host": "0.3.0", "kind": "program", "platform": "macos-arm64",
+   "locale": "ru-RU", "features": []}`. `protocol` is the version from the manifest of the package; `host` is the
+   version of Mir Commander; `locale` is the language of the interface as a BCP 47 tag, with a hyphen.
+2. The process answers with the event `{"type": "hello", "protocol": 1, "sdk": "rust 0.3.0", "features": []}`, its
+   very first message. If the first message is a different one or the version of the protocol differs, the host
+   stops the process and shows the reason where it would show a crash.
 
-### Развитие протокола
+### Protocol evolution
 
-Протокол 1 дополняется без новой версии. Чтобы старые расширения работали с новым хостом, а новые — со
-старым, обе стороны следуют правилам:
+Protocol 1 is extended without a new version. For old extensions to work with a new host, and new ones with an old
+host, both sides follow these rules:
 
-- незнакомое поле знакомого сообщения пропускается;
-- незнакомое событие пропускается;
-- незнакомое значение знакомого поля считается «прочим»: клавиша — `Unidentified`, операция дерева —
-  пропускается, код ошибки — как `failed`, канал `notify` — как `console`;
-- на незнакомый запрос отвечают ошибкой `unknown`;
-- добавленная возможность имеет имя и используется, только если её назвали обе стороны в `features` своих
-  `hello`. Сейчас возможностей нет: оба списка пустые.
+- an unknown field of a known message is skipped;
+- an unknown event is skipped;
+- an unknown value of a known field counts as "other": a key is `Unidentified`, a tree operation is skipped, an
+  error code is treated as `failed`, a `notify` channel as `console`;
+- an unknown request is answered with the error `unknown`;
+- an added feature has a name and is used only if both sides have named it in the `features` of their `hello`.
+  There are no features now: both lists are empty.
 
-## Сегменты shared memory
+## Shared memory segments
 
-Сегмент — объект shared memory с дескриптором. Все сегменты создаёт хост.
+A segment is a shared memory object with a descriptor. All segments are created by the host.
 
-| сегмент              | доступ процесса | что в нём                                                         |
-|----------------------|-----------------|-------------------------------------------------------------------|
-| арена узлов          | только чтение   | данные многих узлов; узел больше 16 МиБ получает свою арену       |
-| кадр окна            | запись          | два кадра программы                                               |
-| промежуточный буфер  | запись          | данные новых узлов импортёра, байты для записи в узел, изображение |
+| segment              | access of the process | what is in it                                                     |
+|----------------------|-----------------------|-------------------------------------------------------------------|
+| node arena           | read only             | the data of many nodes; a node over 16 MiB gets an arena of its own |
+| window frame         | write                 | two frames of the program                                         |
+| staging buffer       | write                 | the data of an importer's new nodes, bytes to write to a node, an image |
 
-Хост → процесс: `{"type": "segment", "seg": <целое>, "size": <байт>, "writable": <bool>}` плюс
-дескриптор. Процесс отображает сегмент целиком (`mmap(NULL, size, PROT_READ[|PROT_WRITE], MAP_SHARED,
-fd, 0)`) и может сразу закрыть дескриптор: отображению он не нужен, а процесс, который читает тысячи
-больших узлов, иначе упрётся в предел дескрипторов. Арену процесс получает только для чтения: на macOS это
-отдельный дескриптор `O_RDONLY`, на Linux — `memfd`, открытый заново через `/proc/self/fd` с `O_RDONLY`;
-запись в неё — SIGSEGV в процессе расширения.
+Host → process: `{"type": "segment", "seg": <integer>, "size": <bytes>, "writable": <bool>}` plus a descriptor. The
+process maps the whole segment (`mmap(NULL, size, PROT_READ[|PROT_WRITE], MAP_SHARED, fd, 0)`) and may close the
+descriptor at once: the mapping does not need it, and a process that reads thousands of large nodes would otherwise
+hit the limit of descriptors. The process gets an arena read-only: on macOS it is a separate `O_RDONLY` descriptor,
+on Linux a `memfd` reopened through `/proc/self/fd` with `O_RDONLY`; a write to it is a SIGSEGV in the process of
+the extension.
 
-Хост → процесс: `{"type": "drop_segment", "seg": <целое>}` — сегмент больше не нужен, процесс снимает
-отображение и закрывает дескриптор. Хост шлёт его, только когда процесс сегмент не читает: у арены нет
-аренд этого процесса, у буфера закончилось использование.
+Host → process: `{"type": "drop_segment", "seg": <integer>}`: the segment is no longer needed, the process unmaps it
+and closes the descriptor. The host sends it only when the process does not read the segment: the process has no
+leases in the arena, or the buffer is no longer in use.
 
-Байты арены под арендой процесса не меняются, пока он её держит: запись другого процесса ждёт
-(«Аренда», «Запись в узлы»). Поэтому их можно читать на месте без копии и без проверки на разрыв.
+The bytes of an arena that a process leases do not change while it holds the lease: a write of another process waits
+("Lease", "Writing to nodes"). So they can be read in place, without a copy and without a check for torn reads.
 
-## Узлы и дерево
+## Nodes and the tree
 
-Узел в дереве — без данных:
+A node in the tree comes without its data:
 
 ```json
 {"id": 12, "name": "Set 1", "type": "mircmd:chemistry:atomic_coordinates", "size": 9616, "version": 0,
  "children": []}
 ```
 
-- `id` — целое, уникальное в запущенном приложении. `version` растёт при каждом изменении данных.
-- Программа получает поддерево: узел, который попросили показать, — корень — и всех его потомков.
-  Экспортёр получает поддерево экспортируемого узла. Данные — только по `id` из своего поддерева.
+- `id` is an integer, unique in the running application. `version` grows with every change of the data.
+- A program gets a subtree: the node it was asked to show, which is the root, and all its descendants. An exporter
+  gets the subtree of the exported node. The data is available only by an `id` from the extension's own subtree.
 
-**Данные узла.** Запрос `{"type": "node_data", "id": 7, "node": 12}` → ответ
-`{"seg": 3, "offset": 4096, "size": 9616, "version": 0}`. Перед ответом хост присылает `segment` этой
-арены, если процесс её ещё не получал. У пустых данных `seg` — `null`. Узел вне поддерева — `denied`.
+**Node data.** The request `{"type": "node_data", "id": 7, "node": 12}` → the answer
+`{"seg": 3, "offset": 4096, "size": 9616, "version": 0}`. Before the answer the host sends the `segment` of this
+arena if the process has not received it yet. For empty data `seg` is `null`. A node outside the subtree is `denied`.
 
-**Аренда.** Ответ на `node_data` — это аренда: хост держит эти байты, пока процесс не пришлёт
-`{"type": "release", "node": 12, "version": 0}` или не завершится. Пока аренда жива:
+**Lease.** The answer to `node_data` is a lease: the host keeps these bytes until the process sends
+`{"type": "release", "node": 12, "version": 0}` or ends. While the lease is alive:
 
-- участок не уйдёт другому узлу;
-- байты не меняются: `node_write` другого процесса в этот узел ждёт, пока аренду не отпустят;
-- после замены данных узла (`node_replace`) прежняя версия живёт, пока её держат аренды.
+- the block is not given to another node;
+- the bytes do not change: a `node_write` of another process to this node waits until the lease is released;
+- after the data of the node is replaced (`node_replace`), the previous version lives as long as leases hold it.
 
-Аренда — разделяемая блокировка, запись — исключительная. Держите аренду, только пока читаете: запись
-других процессов ждёт её. Если в узел пишут или запись ждёт, `node_data` этого узла ждёт конца записи, а
-ответ приходит позже. Исключение — процесс, который уже держит аренды: ему хост отвечает сразу.
+A lease is a shared lock, a write is an exclusive one. Hold a lease only while you read: writes of other processes
+wait for it. If the node is being written or a write is waiting, `node_data` of this node waits for the end of the
+write, and the answer comes later. The exception is a process that already holds leases: the host answers it at once.
 
-**Изменения поддерева.** Хост → программа:
-`{"type": "tree_changed", "window": 1, "ops": [...]}`, операции по порядку:
+**Changes of the subtree.** Host → program:
+`{"type": "tree_changed", "window": 1, "ops": [...]}`, the operations in order:
 
-| `op`     | поля                                   | когда                                                         |
+| `op`     | fields                                 | when                                                          |
 |----------|----------------------------------------|---------------------------------------------------------------|
-| `insert` | `parent`, `index`, `node` (поддерево)  | в узел поддерева импортирован файл                            |
-| `data`   | `id`, `size`, `version`, `details`     | данные узла изменило другое окно; `details` — JSON от него или `null` |
+| `insert` | `parent`, `index`, `node` (a subtree)  | a file was imported into a node of the subtree                |
+| `data`   | `id`, `size`, `version`, `details`     | another window changed the data of the node; `details` is its JSON or `null` |
 
-Окно, которое само изменило узел, этого уведомления не получает.
+The window that changed the node itself does not get this notification.
 
-## Импорт
+## Import
 
-1. Хост выбирает импортёры: сначала те, у кого расширение файла есть в `file_importer.extensions`, затем
-   остальные. На каждую попытку — новый процесс.
-2. Хост → импортёр, запрос `{"type": "import", "id": 1, "path": "/abs/path/file.xyz"}`. Файл импортёр
-   открывает сам.
-3. Под данные узлов импортёр просит буферы: запрос `{"type": "staging", "id": 5, "size": <байт>}` →
-   `segment` с `writable: true`, затем ответ `{"seg": 4}`. Импортёр пишет данные в буфер.
-4. Узел: запрос `{"type": "node_add", "id": 6, "parent": null, "name": "water",
-   "node_type": "mircmd:chemistry:molecule", "seg": 4, "offset": 0, "size": 9616}` → ответ `{"node": 1}`.
-   `node` — номер внутри этого импорта, `parent` — номер родителя, `null` — корень, он один. Узлы
-   добавляются родитель раньше детей, дети — по порядку. Участки узлов лежат внутри буфера, `offset`
-   кратен 16 и участки не пересекаются, даже если размер каждого округлить вверх до кратного 16 (хост
-   освобождает участки по 16 байт); иначе — `invalid`. Пустые данные — `seg: null`, `size: 0`. Поле типа
-   узла здесь — `node_type`, потому что `type` занято типом сообщения.
+1. The host chooses the importers: first those that have the extension of the file in `file_importer.extensions`,
+   then the others. Every attempt is a new process.
+2. Host → importer, the request `{"type": "import", "id": 1, "path": "/abs/path/file.xyz"}`. The importer opens the
+   file itself.
+3. The importer asks for buffers for the data of the nodes: the request `{"type": "staging", "id": 5, "size": <bytes>}`
+   → a `segment` with `writable: true`, then the answer `{"seg": 4}`. The importer writes the data into the buffer.
+4. A node: the request `{"type": "node_add", "id": 6, "parent": null, "name": "water",
+   "node_type": "mircmd:chemistry:molecule", "seg": 4, "offset": 0, "size": 9616}` → the answer `{"node": 1}`.
+   `node` is a number within this import, `parent` is the number of the parent, `null` is the root, and there is only
+   one. A parent is added before its children, the children in order. The blocks of the nodes are inside the buffer,
+   `offset` is a multiple of 16, and the blocks do not overlap even if the size of each is rounded up to a multiple of
+   16 (the host frees blocks in units of 16 bytes); otherwise the answer is `invalid`. Empty data is `seg: null`,
+   `size: 0`. The field with the type of the node is `node_type` here, because `type` is taken by the type of the
+   message.
 
-   Узлы надо укладывать в буферы плотно, а не по буферу на узел: в траектории тысяча узлов, а предел
-   дескрипторов процесса на macOS бывает 256. Буфер — `max(64 МиБ, размер узла)`: страницы, которых
-   никто не коснулся, RAM не занимают. Узел больше 16 МиБ может получить свой буфер ровно по размеру.
-5. Сообщения пользователю: `{"type": "notify", "channel": "console", "text": "Format: XYZ"}`.
-   Ход работы: `{"type": "progress", "fraction": 0.5, "text": "…"}` (`fraction` — от 0 до 1 или `null`).
-6. Ответ на `import`: `{"result": "done"}`, `{"result": "not_mine"}` или ошибка с `text`.
-7. Хост закрывает канал, дожидается завершения процесса и только тогда делает из буферов арены и строит
-   узлы: пока процесс жив, он может писать в буферы. Данные после разбора не копируются.
+   Pack the nodes into the buffers tightly, not one buffer per node: a trajectory has thousands of nodes, and the
+   limit of descriptors of a process on macOS may be 256. A buffer is `max(64 MiB, the size of the node)`: pages that
+   nobody has touched take no RAM. A node over 16 MiB may get a buffer of its own, of exactly its size.
+5. Messages to the user: `{"type": "notify", "channel": "console", "text": "Format: XYZ"}`.
+   Progress: `{"type": "progress", "fraction": 0.5, "text": "…"}` (`fraction` is from 0 to 1 or `null`).
+6. The answer to `import`: `{"result": "done"}`, `{"result": "not_mine"}` or an error with `text`.
+7. The host closes the channel, waits for the process to end, and only then turns the buffers into arenas and builds
+   the nodes: while the process is alive, it can write to the buffers. The data is not copied after parsing.
 
-## Экспорт
+## Export
 
-1. Форматы объявлены в манифесте. Хост проверяет настройки по `settings_schema` — JSON Schema любой версии,
-   которую знает пакет `jsonschema` (по `$schema`, без него — последняя), — и создаёт временный файл в
-   целевом каталоге.
-2. Хост → экспортёр, запрос `{"type": "export", "id": 1, "format": "xyz", "settings": {...},
-   "tree": <поддерево узла>, "output": "/abs/path/.file.xyz.tmp"}`.
-3. Экспортёр читает данные через `node_data`, пишет в `output` и отвечает `{"result": "done"}` или
-   ошибкой с `text`.
-4. Хост заменяет целевой файл временным (`os.replace`), при ошибке удаляет временный файл.
+1. The formats are declared in the manifest. The host checks the settings against `settings_schema`, a JSON Schema of
+   any version known to the `jsonschema` package (chosen by `$schema`, the latest one without it), and creates a
+   temporary file in the target directory.
+2. Host → exporter, the request `{"type": "export", "id": 1, "format": "xyz", "settings": {...},
+   "tree": <subtree of the node>, "output": "/abs/path/.file.xyz.tmp"}`.
+3. The exporter reads the data with `node_data`, writes to `output` and answers `{"result": "done"}` or an error with
+   `text`.
+4. The host replaces the target file with the temporary one (`os.replace`); on an error it deletes the temporary file.
 
-**Форма настроек.** Проверка понимает всю JSON Schema, а форма в диалоге экспорта — только подмножество:
+**The settings form.** The check understands the whole of JSON Schema, the form in the export dialog only a subset:
 
-- схема — объект со словарём `properties`, без `$ref`, `allOf`, `anyOf`, `oneOf`, `if` на верхнем уровне;
-  иначе вместо формы — поле для JSON настроек целиком, заполненное значениями `default`;
-- у свойства: `title` — подпись (иначе имя), `description` — подсказка, `default` — начальное значение;
-  свойство не из `required` получает флажок «Use», включённый, если есть `default`; выключенное в настройки
-  не попадает;
-- `enum` — выпадающий список; `boolean` — флажок; `string` — строка; `integer` с `minimum`, `maximum`,
-  `exclusiveMinimum`, `exclusiveMaximum` в пределах 32-битного целого — счётчик; иное `integer` и `number` —
-  поле с числом JSON; остальное (массивы, объекты) — поле с JSON этого свойства.
+- the schema is an object with a `properties` dictionary, without `$ref`, `allOf`, `anyOf`, `oneOf`, `if` at the top
+  level; otherwise, instead of the form, there is a field for the JSON of all the settings, filled with the `default`
+  values;
+- of a property: `title` is the label (the name without it), `description` is the tooltip, `default` is the initial
+  value; a property that is not in `required` gets a "Use" checkbox, checked if there is a `default`; an unchecked
+  property is left out of the settings;
+- `enum` is a drop-down list; `boolean` is a checkbox; `string` is a line of text; `integer` with `minimum`,
+  `maximum`, `exclusiveMinimum`, `exclusiveMaximum` within a 32-bit integer is a spin box; any other `integer` and
+  `number` are a field with a JSON number; everything else (arrays, objects) is a field with the JSON of the property.
 
-## Программы
+## Programs
 
-### Окна
+### Program windows
 
-- **У каждого окна свой процесс.** Хост запускает его при открытии окна и открывает в нём только это окно;
-  номер `window` в сообщениях не меняется, пока процесс жив. Сбой, зависание и долгий расчёт касаются
-  одного окна. Общей памяти у окон одной программы нет: данные узлов они получают от хоста, а правки друг
-  друга — сообщением `tree_changed`, как и окна разных программ.
-- Хост → программа, запрос `{"type": "open_window", "id": 2, "window": 1, "tree": <поддерево>,
-  "writable": true, "frame": {"seg": 2, "size": <байт>, "format": "xrgb8888"}}`. До него хост присылает
-  `segment` кадра. Ответ — `ok` или ошибка с `text`, тогда окно показывает её. Программа, которая не умеет
-  рисовать кадр формата `format`, отвечает ошибкой.
-- Хост → программа, запрос `{"type": "close_window", "id": 3, "window": 1}`. Пока программа не ответила, она
-  может дорисовывать кадр этого окна и читать его узлы: хост их отдаёт. После ответа хост закрывает канал,
-  и процесс завершается. О закрытом окне хост больше ничего не шлёт. Если программа не отвечает 2 с,
-  хост останавливает процесс закрытого окна сам: без окна пользователь этого сделать не сможет.
-- Программа → хост: `{"type": "show_node", "window": 1, "node": 14}` — какой узел поддерева окно
-  сейчас показывает; хост ставит заголовок окна по полному пути этого узла.
+- **Every window has its own process.** The host starts it when the window opens and opens only this window in it; the
+  number `window` in the messages does not change while the process is alive. A crash, a hang or a long computation
+  concerns one window. The windows of one program share no memory: they get the data of the nodes from the host, and
+  each other's edits as the `tree_changed` message, just like the windows of different programs.
+- Host → program, the request `{"type": "open_window", "id": 2, "window": 1, "tree": <subtree>,
+  "writable": true, "frame": {"seg": 2, "size": <bytes>, "format": "xrgb8888"}}`. Before it the host sends the
+  `segment` of the frame. The answer is `ok` or an error with `text`, which the window then shows. A program that
+  cannot draw a frame of the format `format` answers with an error.
+- Host → program, the request `{"type": "close_window", "id": 3, "window": 1}`. Until the program has answered, it may
+  finish drawing a frame of this window and read its nodes: the host still serves them. After the answer the host
+  closes the channel, and the process ends. The host sends nothing more about a closed window. If the program does not
+  answer for 2 s, the host itself stops the process of the closed window: without the window the user could not do it.
+- Program → host: `{"type": "show_node", "window": 1, "node": 14}`: which node of the subtree the window shows now; the
+  host sets the title of the window to the full path of this node.
 
-### Кадр
+### Frame
 
-- Хост → программа, запрос `{"type": "render", "id": 9, "window": 1, "width": 800, "height": 600,
-  "dpr": 2.0, "offset": 0}`. Программа рисует `width × height` пикселей (физических) в сегмент кадра,
-  начиная с байта `offset`: строки сверху вниз без промежутков. Формат `xrgb8888`: пиксель — `u32`
-  `0xFFRRGGBB` в порядке байт машины (на little-endian это B, G, R, A — `QImage::Format_RGB32` и
-  `Bgra8Unorm` в wgpu). Цвета — sRGB; старший байт хост не читает, кадр непрозрачный. Другие форматы
-  (кадр без копии) появятся через `features`; программе, которая их не назвала, хост даёт `xrgb8888`.
-- Ответ `{"again_ms": 0}` — через сколько миллисекунд нужен следующий кадр; 0 — только после ввода или
-  изменения данных.
-- Ответ `{"again_ms": 0, "unchanged": true}` — программа ничего не нарисовала: всё, что показывает окно, и
-  размер с `dpr` те же, что у последнего нарисованного кадра (например, курсор сдвинулся, а подсвечивать
-  нечего нового). Хост оставляет на экране прежний кадр, а следующий `render` придёт с тем же `offset`.
-  `unchanged` на кадр другого размера хост пишет в журнал как ошибку программы и тоже оставляет прежний
-  кадр.
-- Сегмент кадра вмещает два кадра; хост чередует `offset` 0 и половину размера: показывает один,
-  пока программа рисует другой. В полёте не больше одного `render` на окно.
-- Половина сегмента рассчитана на окно размером с самый большой экран в физических пикселях. Окно
-  больше этого хост просит нарисовать меньше и растягивает кадр сам.
-- После сбоя процесса хост показывает последний кадр.
+- Host → program, the request `{"type": "render", "id": 9, "window": 1, "width": 800, "height": 600,
+  "dpr": 2.0, "offset": 0}`. The program draws `width × height` (physical) pixels into the frame segment, starting at
+  the byte `offset`: rows from top to bottom without gaps. In the format `xrgb8888` a pixel is a `u32` `0xFFRRGGBB` in
+  the byte order of the machine (on little-endian this is B, G, R, A: `QImage::Format_RGB32`, and `Bgra8Unorm` in
+  wgpu). The colours are sRGB; the host does not read the high byte, the frame is opaque. Other formats (a frame
+  without a copy) will come through `features`; a program that has not named them gets `xrgb8888` from the host.
+- The answer `{"again_ms": 0}`: in how many milliseconds the next frame is needed; 0 means only after input or a change
+  of the data.
+- The answer `{"again_ms": 0, "unchanged": true}`: the program has drawn nothing, because everything the window shows,
+  and the size with the `dpr`, are the same as in the last frame drawn (for example, the pointer has moved but there is
+  nothing new to highlight). The host keeps the previous frame on the screen, and the next `render` comes with the same
+  `offset`. The host logs an `unchanged` for a frame of another size as an error of the program and keeps the previous
+  frame too.
+- The frame segment holds two frames; the host alternates the `offset` between 0 and half the size: it shows one while
+  the program draws the other. There is at most one `render` in flight per window.
+- Half of the segment is sized for a window as large as the largest screen in physical pixels. For a larger window the
+  host asks for a smaller frame and stretches it itself.
+- After a crash of the process the host shows the last frame.
 
-### Ввод
+### Input
 
-Координаты — физические пиксели кадра. Модификаторы — список физических клавиш: `shift`, `ctrl`,
-`alt`, `meta` (Cmd на macOS, Win на Windows). Кнопки мыши — список из `left`, `right`, `middle`.
+The coordinates are physical pixels of the frame. The modifiers are a list of physical keys: `shift`, `ctrl`, `alt`,
+`meta` (Cmd on macOS, Win on Windows). The mouse buttons are a list of `left`, `right`, `middle`.
 
-| сообщение | поля |
-|-----------|------|
-| `pointer` | `window`, `kind`: `press`, `move`, `release`, `double_click`, `leave`; `x`, `y`; `button` — кнопка события (`null` у `move` и `leave`); `buttons` — нажатые сейчас; `modifiers` |
-| `wheel`   | `window`, `x`, `y`; `dx`, `dy` — щелчки колеса, дробные, `dy > 0` — от себя; `px`, `py` — прокрутка тачпада в физических пикселях кадра, как координаты, 0 если устройство её не даёт; `modifiers`. Знаки — как их даёт система: с «естественной прокруткой» macOS они обратные, `dy > 0` — к себе, как сдвигается содержимое |
-| `key`     | `window`, `kind`: `press`, `release`; `key` — как `KeyboardEvent.key` W3C (`"a"`, `"A"`, `"ArrowLeft"`, `"Enter"`, `" "`); `code` — физическая клавиша, как `KeyboardEvent.code` (`"KeyA"`, `"ShiftRight"`): место на клавиатуре, одно на любой раскладке, `"Unidentified"` у клавиши без кода; `text` — введённый текст; `repeat`; `modifiers` |
-| `focus`   | `window`, `focused` — окно получило или потеряло клавиатуру; при потере все клавиши считаются отпущенными |
+| message   | fields |
+|-----------|--------|
+| `pointer` | `window`, `kind`: `press`, `move`, `release`, `double_click`, `leave`; `x`, `y`; `button`: the button of the event (`null` for `move` and `leave`); `buttons`: those pressed now; `modifiers` |
+| `wheel`   | `window`, `x`, `y`; `dx`, `dy`: notches of the wheel, fractional, `dy > 0` is away from the user; `px`, `py`: touchpad scrolling in physical pixels of the frame, like the coordinates, 0 if the device does not report it; `modifiers`. The signs are as the system gives them: with "natural scrolling" on macOS they are reversed, `dy > 0` is towards the user, the way the content moves |
+| `key`     | `window`, `kind`: `press`, `release`; `key`: as `KeyboardEvent.key` of W3C (`"a"`, `"A"`, `"ArrowLeft"`, `"Enter"`, `" "`); `code`: the physical key, as `KeyboardEvent.code` (`"KeyA"`, `"ShiftRight"`): the place on the keyboard, the same for any layout, `"Unidentified"` for a key without a code; `text`: the text entered; `repeat`; `modifiers` |
+| `focus`   | `window`, `focused`: the window got or lost the keyboard; when it is lost, all keys count as released |
 
-Двойной щелчок приходит так: `press`, `release`, `double_click`, `release` — `double_click` вместо второго
-`press`.
+A double click comes as `press`, `release`, `double_click`, `release`: `double_click` instead of the second `press`.
 
-Имена клавиш без символа: `Escape`, `Tab`, `Backspace`, `Enter`, `Insert`, `Delete`, `Home`, `End`,
+The names of the keys without a character: `Escape`, `Tab`, `Backspace`, `Enter`, `Insert`, `Delete`, `Home`, `End`,
 `PageUp`, `PageDown`, `ArrowLeft`, `ArrowUp`, `ArrowRight`, `ArrowDown`, `F1` … `F12`, `Shift`,
-`Control`, `Alt`, `Meta`, `CapsLock`. Неизвестная клавиша — `Unidentified`.
+`Control`, `Alt`, `Meta`, `CapsLock`. An unknown key is `Unidentified`.
 
-### Контрольная панель, меню, диалоги — UI DSL
+### Control panel, menus, dialogs: UI DSL
 
-Формат описания — модели `mir_commander/sdk/ui_dsl/`: элементы, раскладки, события-действия, patch,
-привязки `bind`. Примеры и правила — в разделах ниже. Общие правила описания:
+The format of the description is the models in `mir_commander/sdk/ui_dsl/`: elements, layouts, action events, patches,
+`bind` bindings. The examples and the rules are in the sections below. The general rules of a description:
 
-- **Строгость.** Незнакомый элемент или незнакомое свойство — ошибка всего описания: опечатка видна сразу,
-  а описание для более нового хоста на старом не работает (пакет такого расширения указывает
+- **Strictness.** An unknown element or an unknown property is an error of the whole description: a typo is visible at
+  once, and a description for a newer host does not work on an old one (the package of such an extension sets
   `min_host_version`).
-- **id и имена действий** без `:`: событие приходит программе строкой `"<id>:<действие>"` и делится по `:`.
-- **`label`**: `format` — `plain` (по умолчанию, текст как есть, `<` тоже) или `rich`: разметка только из
-  тегов `b`, `i`, `u`, `sub`, `sup`, `br` и `a` с атрибутом `href` (на ссылку — действие `on_link`). Другой
-  тег или атрибут — ошибка описания.
-- **`combo_box`**: `items` — пары `{"value", "text"}`, `current` и значение в событии — `value`; `text`
-  видит пользователь, его можно переводить.
-- **`slider`**: `decimals` — сколько знаков после запятой у значения, ползунок останавливается на каждом
-  таком шаге; `while_dragging` — слать `on_change` во время перетаскивания, а не только при отпускании.
-- Размеры (`space.size`, `tree.fixed_height`, `tree.column_widths`) — в логических пикселях.
-- **`checkbox.state`**: `checked`, `unchecked` или `partially_checked` — «частично», например, видна часть
-  атомов группы. `partially_checked` ставит программа; с этого момента флажок трёхпозиционный, и щелчок
-  пользователя перебирает `checked` → `unchecked` → `partially_checked` → `checked`. Без него щелчок
-  переключает только `checked` и `unchecked`.
-- **`message_box`** проверяется так же строго: `icon` — `information`, `warning`, `critical` или нет
-  поля, `title` — необязательный, `text` — обязательный. На macOS заголовок окна сообщения система не
-  показывает.
+- **Ids and names of actions** have no `:`: an event comes to the program as the string `"<id>:<action>"` and is split
+  at `:`.
+- **`label`**: `format` is `plain` (the default, the text as is, `<` too) or `rich`: markup made only of the tags `b`,
+  `i`, `u`, `sub`, `sup`, `br` and `a` with the attribute `href` (a link has the action `on_link`). Any other tag or
+  attribute is an error of the description.
+- **`combo_box`**: `items` are pairs `{"value", "text"}`, `current` and the value in an event are a `value`; `text` is
+  what the user sees, and it can be translated.
+- **`slider`**: `decimals` is the number of digits after the decimal point of the value, the handle stops at every such
+  step; `while_dragging`: send `on_change` during dragging, not only on release.
+- Sizes (`space.size`, `tree.fixed_height`, `tree.column_widths`) are in logical pixels.
+- **`checkbox.state`**: `checked`, `unchecked` or `partially_checked`, for example when some atoms of a group are
+  visible. `partially_checked` is set by the program; from then on the checkbox has three states, and a click of the
+  user goes through `checked` → `unchecked` → `partially_checked` → `checked`. Without it a click only toggles `checked`
+  and `unchecked`.
+- **`message_box`** is checked just as strictly: `icon` is `information`, `warning`, `critical` or absent, `title` is
+  optional, `text` is required. On macOS the system does not show the title of a message box.
 
-| сообщение | направление | поля | ответ |
-|-----------|-------------|------|-------|
-| `panel` | хост → программа, запрос | `window` | `{"blocks": [...]}` или `{"blocks": null}` — панели нет |
-| `context_menu` | хост → программа, запрос | `window` | `{"items": [...]}` или `{"items": null}` |
-| `action` | хост → программа | `window`, `action` (`"<id>:<имя>"`), `payload` | — |
-| `panel_patch` | программа → хост | `window`, `ops` | — |
-| `dialog` | программа → хост | `window`, `description` | — |
-| `dialog_patch` | программа → хост | `window`, `ops` | — |
-| `message_box` | программа → хост | `window`, `description`: `{"icon": "information" \| "warning" \| "critical", "title", "text"}` | — |
+| message   | direction   | fields | answer |
+|-----------|-------------|--------|--------|
+| `panel` | host → program, request | `window` | `{"blocks": [...]}` or `{"blocks": null}`: there is no panel |
+| `context_menu` | host → program, request | `window` | `{"items": [...]}` or `{"items": null}` |
+| `action` | host → program | `window`, `action` (`"<id>:<name>"`), `payload` | — |
+| `panel_patch` | program → host | `window`, `ops` | — |
+| `dialog` | program → host | `window`, `description` | — |
+| `dialog_patch` | program → host | `window`, `ops` | — |
+| `message_box` | program → host | `window`, `description`: `{"icon": "information" \| "warning" \| "critical", "title", "text"}` | — |
 
-- Блоки панели хост запрашивает при каждой активации окна, меню — один раз после открытия окна.
-- В payload действия хост добавляет `instance_index`: место окна среди окон этой программы при
-  «Apply for all», активное — 0; иначе 0.
-- `button.icon` — путь внутри пакета или иконка хоста `host:<имя>`: `host:eye`, `host:square`,
-  `host:delete`, `host:cross`, `host:settings`, `host:more`, `host:arrow-down`, `host:arrow-right`. Список
-  заморожен в протоколе 1, новые имена добавляются; другое имя `host:` — ошибка описания.
-- Горячая клавиша пункта меню (`shortcut`) — `Mod+ArrowRight`, `Mod+Shift+S`, `Delete`: модификаторы
-  `Mod` (Cmd на macOS, Ctrl на других ОС), `Ctrl` (клавиша Control), `Alt`, `Shift`, `Meta`, затем
-  имя клавиши как у `key` (буквы — заглавные).
+- The host asks for the blocks of the panel every time a window is activated, and for the menu once, after the window
+  has opened.
+- The host adds `instance_index` to the payload of an action: the place of the window among the windows of this program
+  with "Apply for all", the active one is 0; otherwise 0.
+- `button.icon` is a path inside the package or an icon of the host `host:<name>`: `host:eye`, `host:square`,
+  `host:delete`, `host:cross`, `host:settings`, `host:more`, `host:arrow-down`, `host:arrow-right`. The list is frozen
+  in protocol 1, new names are added; any other `host:` name is an error of the description.
+- The shortcut of a menu item (`shortcut`) is `Mod+ArrowRight`, `Mod+Shift+S`, `Delete`: the modifiers `Mod` (Cmd on
+  macOS, Ctrl on other systems), `Ctrl` (the Control key), `Alt`, `Shift`, `Meta`, then the name of the key as in `key`
+  (letters are capital).
 
-### Запись в узлы
+### Writing to nodes
 
-Только у программ с правом `project.write`, только в узлы своего поддерева. Байты для записи программа
-кладёт в свой промежуточный буфер (`staging`).
+Only for programs with the capability `project.write`, only to nodes of their own subtree. The program puts the bytes
+to write into its staging buffer (`staging`).
 
-| запрос | поля | ответ |
-|--------|------|-------|
-| `node_write` | `window`, `node`, `offset` (в данных узла), `seg`, `src` (в буфере), `len` | `{"version": v}`, когда записано: после аренд других процессов |
-| `node_replace` | `window`, `node`, `seg`, `src`, `len`, `details` | `{"version": v}` — данные заменены целиком, их нужно запросить заново. Пустые данные — `seg: null`, `len: 0` |
-| `node_commit` (событие) | `window`, `node`, `details` | — |
+| request | fields | answer |
+|---------|--------|--------|
+| `node_write` | `window`, `node`, `offset` (in the data of the node), `seg`, `src` (in the buffer), `len` | `{"version": v}` once written: after the leases of other processes |
+| `node_replace` | `window`, `node`, `seg`, `src`, `len`, `details` | `{"version": v}`: the data is replaced as a whole and must be requested again. Empty data is `seg: null`, `len: 0` |
+| `node_commit` (an event) | `window`, `node`, `details` | — |
 
-- Хост копирует байты из буфера в данные узла: отдать программе арену на запись нельзя, в ней лежат
-  другие узлы.
-- `node_commit` рассылает остальным окнам `data` с `details` программы. Если после `node_write` пришло
-  любое другое сообщение, кроме `node_write`, `node_commit`, `staging`, `release_staging`, `node_data`,
-  `release` и `log`, или ответ на запрос хоста, а `node_commit` для узла не было, хост сам рассылает
-  `data` с `details: null`.
-- `node_write` ждёт, пока узел арендуют другие процессы, и выполняется после их `release` или выхода.
-  Свои аренды процесса запись не задерживают: читать их во время записи — ошибка процесса. Запись
-  заканчивается на `node_commit` или на рассылке `data` хостом (предыдущий пункт). До её конца
-  `node_data` этого узла от других процессов ждёт: правку из нескольких `node_write` они видят целиком.
-- Если `node_write` пришлось бы ждать, а процесс сам держит аренды, ответ — `busy` и запись не
-  выполняется. Отпустите аренды и повторите запись. Так ожидания процессов не замыкаются в круг.
-- По времени хост ожидание не прерывает. Процесс, который не отпускает аренду, задерживает запись, пока
-  пользователь его не остановит.
-- `node_replace` рассылает `data` сразу и не ждёт аренд: новые данные ложатся в новый участок, а
-  аренды держат прежний.
+- The host copies the bytes from the buffer into the data of the node: a program cannot be given an arena for writing,
+  because there are other nodes in it.
+- `node_commit` sends `data` with the program's `details` to the other windows. If `node_write` is followed by any
+  message other than `node_write`, `node_commit`, `staging`, `release_staging`, `node_data`, `release` and `log`, or by
+  an answer to a request of the host, and there was no `node_commit` for the node, the host itself sends `data` with
+  `details: null`.
+- `node_write` waits while other processes lease the node and is carried out after their `release` or exit. The
+  process's own leases do not delay the write: reading them during the write is an error of the process. The write ends
+  with `node_commit` or when the host sends `data` (the previous item). Until its end `node_data` of this node from
+  other processes waits: they see an edit made of several `node_write` as a whole.
+- If a `node_write` would have to wait while the process itself holds leases, the answer is `busy` and nothing is
+  written. Release the leases and repeat the write. This way the waits of processes never form a circle.
+- The host does not limit the wait by time. A process that does not release a lease delays the write until the user
+  stops it.
+- `node_replace` sends `data` at once and does not wait for leases: the new data goes into a new block, and the leases
+  hold the previous one.
 
-### Прочие услуги хоста
+### Other host services
 
-| сообщение | направление | поля | ответ |
-|-----------|-------------|------|-------|
-| `notify` | процесс → хост | `window` (у программы), `channel`: `console` или `status`, `text` | — |
-| `log` | процесс → хост | `level`: `debug`, `info`, `warning`, `error`; `text` | — |
-| `save_image` | программа → хост, запрос | `window`, `path`, `width`, `height`, `seg`, `src` — RGBA, строки сверху вниз | `{"saved": true}` или `{"saved": false}` (пользователь отказался перезаписать) |
-| `release_staging` | процесс → хост | `seg` | — хост освобождает буфер и шлёт `drop_segment` |
+| message   | direction   | fields | answer |
+|-----------|-------------|--------|--------|
+| `notify` | process → host | `window` (from a program), `channel`: `console` or `status`, `text` | — |
+| `log` | process → host | `level`: `debug`, `info`, `warning`, `error`; `text` | — |
+| `save_image` | program → host, request | `window`, `path`, `width`, `height`, `seg`, `src`: RGBA, rows from top to bottom | `{"saved": true}` or `{"saved": false}` (the user refused to overwrite) |
+| `release_staging` | process → host | `seg` | — the host frees the buffer and sends `drop_segment` |
 
-`save_image`: картинка без пикселей приходит с `seg: null`. Формат — по расширению файла, пишет хост (`QImageWriter`); если файл есть, хост спрашивает
-пользователя о перезаписи. Не удалось записать — ответ `failed` с текстом ошибки: хост пишет её в консоль, а
-сказать пользователю — дело программы. Пока хост ждёт ответа пользователя, программа ждёт хост, и окно не
-считается «not responding».
+`save_image`: a picture without pixels comes with `seg: null`. The format follows from the extension of the file, and the
+host writes it (`QImageWriter`); if the file exists, the host asks the user whether to overwrite it. If it could not be
+written, the answer is `failed` with the text of the error: the host prints it to the console, and telling the user is up
+to the program. While the host waits for the user's answer, the program waits for the host, and the window does not count
+as "not responding".
 
-`release_staging` принимается только от программы: буферы импортёра после его выхода становятся аренами
-его узлов.
+`release_staging` is accepted only from a program: the buffers of an importer become the arenas of its nodes after it
+exits.
 
-### Сбой, остановка, перезапуск
+### Crash, stop, restart
 
-- Процесс завершился (код возврата, сигнал, EOF) или пользователь нажал «Stop» — его окно показывает
-  последний кадр, «<программа> crashed: <причина>» и кнопки «Restart» и «Close». Другие окна программы
-  работают дальше.
-- «Restart» запускает новый процесс и открывает в нём окно заново на том же узле.
-- «Reload extensions» в меню File заново читает каталог расширений; процессы изменённых пакетов
-  останавливаются, их окна открываются заново.
+- The process has ended (an exit code, a signal, EOF) or the user has pressed "Stop": its window shows the last frame,
+  "<program> crashed: <reason>" and the buttons "Restart" and "Close". The other windows of the program go on.
+- "Restart" starts a new process and opens the window in it again on the same node.
+- "Reload Extensions" in the File menu reads the extensions directory again; the processes of changed packages are
+  stopped, and their windows open again.
 
-## Таблица сообщений
+## Message table
 
-Хост → процесс:
+Host → process:
 
-| `type` | кому | запрос | поля |
-|--------|------|--------|------|
-| `hello` | всем | нет | `protocol`, `host`, `kind`, `platform`, `locale`, `features` |
-| `segment` | всем | нет | `seg`, `size`, `writable` + дескриптор |
-| `drop_segment` | всем | нет | `seg` |
-| `import` | импортёру | да | `path` |
-| `export` | экспортёру | да | `format`, `settings`, `tree`, `output` |
-| `open_window` | программе | да | `window`, `tree`, `writable`, `frame` |
-| `close_window` | программе | да | `window` |
-| `render` | программе | да | `window`, `width`, `height`, `dpr`, `offset` |
-| `pointer`, `wheel`, `key`, `focus` | программе | нет | раздел «Ввод» |
-| `tree_changed` | программе | нет | `window`, `ops` |
-| `panel`, `context_menu` | программе | да | `window` |
-| `action` | программе | нет | `window`, `action`, `payload` |
+| `type` | to whom | request | fields |
+|--------|---------|---------|--------|
+| `hello` | all | no | `protocol`, `host`, `kind`, `platform`, `locale`, `features` |
+| `segment` | all | no | `seg`, `size`, `writable` + a descriptor |
+| `drop_segment` | all | no | `seg` |
+| `import` | importer | yes | `path` |
+| `export` | exporter | yes | `format`, `settings`, `tree`, `output` |
+| `open_window` | program | yes | `window`, `tree`, `writable`, `frame` |
+| `close_window` | program | yes | `window` |
+| `render` | program | yes | `window`, `width`, `height`, `dpr`, `offset` |
+| `pointer`, `wheel`, `key`, `focus` | program | no | section "Input" |
+| `tree_changed` | program | no | `window`, `ops` |
+| `panel`, `context_menu` | program | yes | `window` |
+| `action` | program | no | `window`, `action`, `payload` |
 
-Процесс → хост:
+Process → host:
 
-| `type` | кто | запрос | поля |
-|--------|-----|--------|------|
-| `hello` | все | нет | `protocol`, `sdk`, `features` |
-| `log`, `notify` | все | нет | раздел «Прочие услуги хоста» |
-| `progress` | импортёр, экспортёр | нет | `fraction`, `text` |
-| `staging` | импортёр, программа | да | `size` → `{"seg"}` |
-| `release_staging` | программа | нет | `seg` |
-| `node_data` | программа, экспортёр | да | `node` → `{"seg", "offset", "size", "version"}` |
-| `release` | программа, экспортёр | нет | `node`, `version` |
-| `node_add` | импортёр | да | `parent`, `name`, `node_type`, `seg`, `offset`, `size` → `{"node"}` |
-| `node_write`, `node_replace` | программа | да | раздел «Запись в узлы» |
-| `node_commit` | программа | нет | `window`, `node`, `details` |
-| `show_node` | программа | нет | `window`, `node` |
-| `panel_patch`, `dialog`, `dialog_patch`, `message_box` | программа | нет | раздел «UI DSL» |
-| `save_image` | программа | да | раздел «Прочие услуги хоста» |
-| `reply` | все | — | `re`, `ok`, данные ответа или `error`, `text` |
+| `type` | from whom | request | fields |
+|--------|-----------|---------|--------|
+| `hello` | all | no | `protocol`, `sdk`, `features` |
+| `log`, `notify` | all | no | section "Other host services" |
+| `progress` | importer, exporter | no | `fraction`, `text` |
+| `staging` | importer, program | yes | `size` → `{"seg"}` |
+| `release_staging` | program | no | `seg` |
+| `node_data` | program, exporter | yes | `node` → `{"seg", "offset", "size", "version"}` |
+| `release` | program, exporter | no | `node`, `version` |
+| `node_add` | importer | yes | `parent`, `name`, `node_type`, `seg`, `offset`, `size` → `{"node"}` |
+| `node_write`, `node_replace` | program | yes | section "Writing to nodes" |
+| `node_commit` | program | no | `window`, `node`, `details` |
+| `show_node` | program | no | `window`, `node` |
+| `panel_patch`, `dialog`, `dialog_patch`, `message_box` | program | no | section "Control panel, menus, dialogs: UI DSL" |
+| `save_image` | program | yes | section "Other host services" |
+| `reply` | all | — | `re`, `ok`, the data of the answer or `error`, `text` |
 
-## Контрольная панель
+## Control panel
 
-Панель показывает хост средствами Qt (`mir_commander/extensions/process/control_panel.py`), а программа её
-только описывает: присылает список блоков. Блок — представление UI DSL (`{"item": ...}`, как `Root` в
-`schema.py`) с полями `title`, `expanded`, `enabled`, `content` (patch-операции, которые выполняются сразу
-после построения: строки таблиц, узлы деревьев).
+The host shows the panel with Qt (`mir_commander/extensions/process/control_panel.py`), and the program only describes
+it: it sends a list of blocks. A block is a UI DSL view (`{"item": ...}`, as `Root` in `schema.py`) with the fields
+`title`, `expanded`, `enabled`, `content` (patch operations carried out right after the block is built: table rows, tree
+nodes).
 
-- id уникальны во всех блоках сразу, поэтому один patch может менять виджеты разных блоков.
-- Блоки приходят с текущими значениями окна. Одна панель служит всем окнам программы и показывает
-  активное. Свёрнутые и развёрнутые блоки остаются такими же после перестройки.
-- События виджетов приходят программе действиями `"<id>:<action>"` с payload — значением виджета и
-  значениями виджетов из `collect`. События значений содержат ещё `previous`.
-- Пока окно активно, программа меняет виджеты patch-ами: `set` свойств и операции над строками таблиц и
-  узлами деревьев (`builder.py`). Patch проверяется целиком и применяется, только если верны все операции.
-  Значения, которые программа ставит сама, событий не порождают.
-- Ошибки описания панель показывает надписью, ошибки patch-ей пишет в журнал.
-- Привязки (`bind`, `sdk/ui_dsl/bindings.py`) меняют свойства виджетов на хосте без обращения к программе:
-  `{"from": id}` — значение другого виджета; строка-шаблон с `{id}` для текстовых свойств;
-  `{"when": id, "equals": ...}` или `not_equals` для логических свойств.
+- Ids are unique across all blocks, so one patch can change widgets of different blocks.
+- The blocks come with the current values of the window. One panel serves all windows of the program and shows the active
+  one. Collapsed and expanded blocks stay so after a rebuild.
+- The events of the widgets come to the program as actions `"<id>:<action>"` with a payload: the value of the widget and
+  the values of the widgets in `collect`. The events of values also have `previous`.
+- While the window is active, the program changes the widgets with patches: `set` for properties, and operations on table
+  rows and tree nodes (`builder.py`). A patch is checked as a whole and applied only if all its operations are valid. The
+  values the program sets itself cause no events.
+- The panel shows errors of a description as a label and writes errors of patches to the log.
+- Bindings (`bind`, `sdk/ui_dsl/bindings.py`) change properties of widgets on the host without asking the program:
+  `{"from": id}` is the value of another widget; a template string with `{id}` is for text properties;
+  `{"when": id, "equals": ...}` or `not_equals` is for boolean properties.
 
-Пример блока:
+An example of a block:
 
 ```json
 {"title": "View", "expanded": true, "item": {"type": "grid_layout", "id": "view", "items": [
@@ -469,24 +477,24 @@ fd, 0)`) и может сразу закрыть дескриптор: отоб�
    "row": 0, "column": 1}]}}
 ```
 
-Щелчок по флажку присылает действие `perspective:set` с payload `{"perspective": "unchecked",
+A click on the checkbox sends the action `perspective:set` with the payload `{"perspective": "unchecked",
 "previous": "checked", "instance_index": 0}`.
 
-## Контекстное меню и диалоги
+## Context menu and dialogs
 
-- **Контекстное меню** (`sdk/ui_dsl/menu.py`) открывается по правому клику. Пункты:
+- **The context menu** (`sdk/ui_dsl/menu.py`) opens on a right click. Its items:
   `{"type": "action", "id", "text", "shortcut", "status_tip", "enabled", "on_trigger"}`,
-  `{"type": "separator"}`, `{"type": "menu", "text", "items"}`. Пункт присылает `"<id>:<on_trigger>"`
-  (по умолчанию `trigger`) своему окну. Горячая клавиша работает, пока фокус в окне программы.
-- **Диалог** (`sdk/ui_dsl/dialog.py`) — представление UI DSL с полями `id`, `title`, `buttons` (`ok`,
-  `cancel`, `save`, `close`, `yes`, `no`) и `collect`. Приложение на это время заблокировано, программа
-  работает: события виджетов приходят, `dialog_patch` меняет виджеты. Кнопка закрывает диалог и присылает
-  `"<id диалога>:<кнопка>"` со значениями из `collect`. Закрытие окна — `cancel`. Открыт один диалог
-  программы.
+  `{"type": "separator"}`, `{"type": "menu", "text", "items"}`. An item sends `"<id>:<on_trigger>"`
+  (`trigger` by default) to its window. A shortcut works while the program window has the focus.
+- **A dialog** (`sdk/ui_dsl/dialog.py`) is a UI DSL view with the fields `id`, `title`, `buttons` (`ok`,
+  `cancel`, `save`, `close`, `yes`, `no`) and `collect`. The application is blocked meanwhile, the program works: the
+  events of the widgets come, `dialog_patch` changes the widgets. A button closes the dialog and sends
+  `"<dialog id>:<button>"` with the values of `collect`. Closing the window is `cancel`. A program has one dialog open at
+  a time.
 
-## Windows
+## Support for Windows
 
-Не реализовано. Предусмотрено: канал — пара анонимных pipe с наследуемыми handle (значения в
-`MIRCMD_IPC_IN`, `MIRCMD_IPC_OUT`); арены — `CreateFileMapping`; сегменты хост дублирует в процесс через
-`DuplicateHandle` (арены — с доступом `FILE_MAP_READ`) и шлёт значение handle в поле `handle` сообщения
-`segment`.
+Not implemented. What is provided for: the channel is a pair of anonymous pipes with inheritable handles (their values are
+in `MIRCMD_IPC_IN`, `MIRCMD_IPC_OUT`); the arenas are `CreateFileMapping`; the host duplicates the segments into the
+process with `DuplicateHandle` (the arenas with the access `FILE_MAP_READ`) and sends the value of the handle in the field
+`handle` of the `segment` message.

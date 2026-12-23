@@ -1,4 +1,4 @@
-"""Programs: windows whose content an extension process draws (docs/extensions/README.md, "Программы").
+"""Programs: windows whose content an extension process draws (docs/extensions/README.md, "Programs").
 
 - Every window has a process of its own (ProgramProcess): a crash or a long computation concerns that window only.
 - A window (ProcessProgram) gets the subtree of the node it was opened on, without data; the program reads the

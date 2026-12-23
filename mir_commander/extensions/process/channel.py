@@ -1,4 +1,4 @@
-"""The channel between the host and an extension process (docs/extensions/README.md, "Канал").
+"""The channel between the host and an extension process (docs/extensions/README.md, "Channel").
 
 A message is a JSON object framed by its length, u32 little-endian. File descriptors of segments go with
 their `segment` message through SCM_RIGHTS, one sendmsg per such frame. A reader and a writer thread keep

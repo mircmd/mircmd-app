@@ -1,4 +1,4 @@
-"""Keys and modifiers as extensions see them, without Qt (docs/extensions/README.md, "Ввод").
+"""Keys and modifiers as extensions see them, without Qt (docs/extensions/README.md, "Input").
 
 Keys are named like KeyboardEvent.key of the W3C ("a", "ArrowLeft", "Enter"): what the layout gives. The physical
 key is KeyboardEvent.code (key_codes.py). Modifiers are the physical keys: on macOS Qt calls Cmd "Control" and Control

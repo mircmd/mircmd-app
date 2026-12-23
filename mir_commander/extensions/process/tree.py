@@ -1,4 +1,4 @@
-"""Project nodes as extensions see them: a subtree without data (docs/extensions/README.md, "Узлы и дерево")."""
+"""Project nodes as extensions see them: a subtree without data (docs/extensions/README.md, "Nodes and the tree")."""
 
 from collections.abc import Iterator
 from typing import Any

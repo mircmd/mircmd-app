@@ -214,7 +214,7 @@ def test_a_frame_answered_unchanged_stays_on_screen(package, caplog):
     assert pump(lambda: window.view.inflight is None)
     assert window.view.frame == shown and window.pixel() == pixel
     window.view.resize(200, 150)  # a frame of another size cannot be kept
-    assert window.wait_message("unchanged 200")
+    assert window.wait_message(f"unchanged {round(200 * window.view.devicePixelRatioF())}")
     assert pump(lambda: "no frame of this size to keep" in caplog.text)
     assert window.view.frame == shown
 
@@ -315,6 +315,10 @@ def test_waiting_for_the_answer_of_the_user_is_not_a_hang(package, tmp_path, mon
     next(b for b in window.view.findChildren(QMessageBox) if b.isVisible()).button(
         QMessageBox.StandardButton.No
     ).click()
+    process = window.program.process._process
+    assert process is not None
+    process._check_busy()  # as the timer may do before the program answers: the wait for the user does not count
+    assert not window.view.busy
     assert window.wait_message("saved False")
 
 

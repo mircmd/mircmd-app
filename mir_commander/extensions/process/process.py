@@ -8,7 +8,7 @@ handler (KeyError, TypeError, ValueError for invalid arguments) is the answer "i
 
 The host never interrupts a process by time. A request without an answer for BUSY_AFTER_MS makes the
 process "busy", which the owner shows; only the user stops it (stop() or kill()). A process that waits for the
-host's answer to its own request (the user is asked something) is not busy.
+host's answer to its own request (the user is asked something) is not busy, and this wait does not count.
 
 The first message of the process is its hello; another first message or another protocol version ends the
 process, and the reason is what the owner shows. Both hellos carry the features their side supports: a feature
@@ -98,7 +98,7 @@ class ExtensionProcess(QObject):
         self.features: frozenset[str] = frozenset()  # what the process supports, from its hello
         self._channel: Channel | None = None
         self._popen: subprocess.Popen | None = None
-        self._requests: dict[int, tuple[Callable[[dict[str, Any]], None], float]] = {}
+        self._requests: dict[int, tuple[Callable[[dict[str, Any]], None], float]] = {}  # sent at, by _clock()
         self._sent_segments: set[int] = set()
         self._staging: dict[int, Segment] = {}
         self._stderr: collections.deque[str] = collections.deque(maxlen=STDERR_LINES)
@@ -107,6 +107,8 @@ class ExtensionProcess(QObject):
         self._greeted = False
         self._failure = ""  # why the host ended the process, e.g. another protocol: the reason of its end
         self._unanswered: set[int] = set()  # requests of the process the host has not answered yet
+        self._waits_since = 0.0  # when the first of them came
+        self._waited = 0.0  # seconds the process has waited for the host before
         self.busy = False
         self._busy_timer = QTimer(self, interval=BUSY_AFTER_MS // 4)
         self._busy_timer.timeout.connect(self._check_busy)
@@ -236,7 +238,7 @@ class ExtensionProcess(QObject):
     def request(self, message: dict[str, Any], callback: Callable[[dict[str, Any]], None]):
         """Sends a request; callback gets the reply ({"ok": ..., ...}) on the GUI thread, later than this call."""
         request_id = next(self._ids)
-        self._requests[request_id] = (callback, time.monotonic())
+        self._requests[request_id] = (callback, self._clock())
         if not self.send({**message, "id": request_id}):
             del self._requests[request_id]
             reply = {"type": "reply", "re": request_id, "ok": False, "error": "failed"}
@@ -258,8 +260,7 @@ class ExtensionProcess(QObject):
     def _reply(self, request: dict[str, Any], fields: dict[str, Any]):
         if "id" not in request:
             return  # an event
-        if isinstance(request["id"], int):
-            self._unanswered.discard(request["id"])
+        self._end_wait(request["id"])
         self.send({"type": "reply", "re": request["id"], **fields})
 
     def _on_message(self, message: dict[str, Any]):
@@ -271,7 +272,7 @@ class ExtensionProcess(QObject):
             self._on_reply(message)
             return
         if isinstance(message.get("id"), int):  # the id comes from the extension: it may be anything
-            self._unanswered.add(message["id"])
+            self._begin_wait(message["id"])
         handler = _COMMON.get(kind)
         try:
             if handler is not None:
@@ -293,9 +294,25 @@ class ExtensionProcess(QObject):
         self._check_busy()
         entry[0](message)
 
+    def _begin_wait(self, request_id: int):
+        if not self._unanswered:
+            self._waits_since = time.monotonic()
+        self._unanswered.add(request_id)
+
+    def _end_wait(self, request_id: Any):
+        if not isinstance(request_id, int) or request_id not in self._unanswered:
+            return
+        self._unanswered.remove(request_id)
+        if not self._unanswered:
+            self._waited += time.monotonic() - self._waits_since
+
+    def _clock(self) -> float:
+        """Seconds that stand still while the process waits for the host."""
+        return (self._waits_since if self._unanswered else time.monotonic()) - self._waited
+
     def _check_busy(self):
         """Busy: a request of the host has waited too long, while the process waits for nothing from the host."""
-        now = time.monotonic()
+        now = self._clock()
         waited = any(now - sent >= BUSY_AFTER_MS / 1000 for _, sent in self._requests.values())
         self._set_busy(waited and not self._unanswered)
 

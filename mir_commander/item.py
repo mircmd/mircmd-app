@@ -24,7 +24,7 @@ class Item(QStandardItem):
         # The node's data is kept once, in shared memory, for the host and every extension.
         self._data = data if isinstance(data, NodeData) else NodeData.from_bytes(data)
         self._type = type
-        self._actions: list[str] = []
+        self._main = False
         # Grows whenever the data change, in place or replaced: extensions read the data again.
         self._version = 0
 
@@ -74,8 +74,12 @@ class Item(QStandardItem):
         """The data were changed in place."""
         self._version += 1
 
-    def get_actions(self) -> list[str]:
-        return self._actions
+    def is_main(self) -> bool:
+        """Whether the node represents its file: the importer named it, or it is the root and none is named."""
+        return self._main
+
+    def set_main(self):
+        self._main = True
 
     def get_supported_programs(self) -> list[ProgramExtension]:
         return cast("Application", QApplication.instance()).program.get_supported_programs(self.get_type())

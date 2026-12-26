@@ -257,6 +257,18 @@
             <numerusform> часов</numerusform>
         </translation>
     </message>
+    <message>
+        <source>File import</source>
+        <translation>Импорт файлов</translation>
+    </message>
+    <message>
+        <source>Open the files given at startup</source>
+        <translation>Открывать файлы, переданные при запуске</translation>
+    </message>
+    <message>
+        <source>Open the files imported into the project</source>
+        <translation>Открывать файлы, импортированные в проект</translation>
+    </message>
 </context>
 <context>
     <name>NewVersionNotification</name>
@@ -643,6 +655,17 @@
     <message>
         <source>Close</source>
         <translation>Закрыть</translation>
+    </message>
+</context>
+<context>
+    <name>AutoOpen</name>
+    <message>
+        <source>Not opened, several programs can do it: {}. Double-click the node and choose the default program.</source>
+        <translation>Не открыто, подходит несколько программ: {}. Откройте узел двойным щелчком и выберите программу по умолчанию.</translation>
+    </message>
+    <message>
+        <source>Opened nodes: {opened}. Not opened, over the limit: {left}.</source>
+        <translation>Открыто узлов: {opened}. Не открыто сверх предела: {left}.</translation>
     </message>
 </context>
 </TS>

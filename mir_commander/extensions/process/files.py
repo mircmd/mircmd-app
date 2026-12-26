@@ -38,6 +38,7 @@ class _Node:
     offset: int
     size: int
     children: list[int] = field(default_factory=list)
+    main: bool = False
 
 
 class _ImportedNodes:
@@ -84,6 +85,17 @@ class _ImportedNodes:
         ranges.insert(i, (offset, end))
         return segment, offset, size
 
+    def set_main(self, numbers: Any) -> list[Any]:
+        """The nodes that represent the file: those with these numbers, the root if there are none.
+        Returns the numbers that are not of nodes."""
+        numbers = numbers if isinstance(numbers, list) else [] if numbers is None else [numbers]
+        unknown = [number for number in numbers if type(number) is not int or number not in self.nodes]
+        named = [number for number in numbers if number not in unknown]
+        for number in named or [self.root]:
+            if number is not None:
+                self.nodes[number].main = True
+        return unknown
+
     def build(self, segments: list[Segment]) -> Item | None:
         """The nodes as items, their data in arenas made of the buffers; buffers without nodes are closed."""
         arenas = {}
@@ -106,6 +118,8 @@ class _ImportedNodes:
         else:
             data = NodeData.in_arena(arenas[node.segment.id], node.offset, node.size)
         item = Item(name=node.name, type=node.node_type, data=data)
+        if node.main:
+            item.set_main()
         for child in node.children:
             item.appendRow(self._item(child, arenas))
         return item
@@ -179,6 +193,8 @@ class ImportJob(QObject):
         assert self._process is not None
         if reply["ok"]:
             self._result = reply.get("result")
+            if unknown := self._nodes.set_main(reply.get("main")):
+                logger.warning("[%s] main names unknown nodes: %s", self._process.extension_id, unknown)
         else:
             self._errors.append(f"{self._process.extension_id}: {reply.get('text') or reply.get('error')}")
         self._process.stop()  # the nodes are built once it has exited: until then it may write the buffers

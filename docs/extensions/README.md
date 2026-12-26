@@ -188,6 +188,8 @@ A node in the tree comes without its data:
 ```
 
 - `id` is an integer, unique in the running application. `version` grows with every change of the data.
+- `"main": true` marks a node that represents its file ("Import"); other nodes have no such field. It is a hint that a
+  program may ignore: Molecular Visualizer, opened on a molecule with several geometries, starts with the main one.
 - A program gets a subtree: the node it was asked to show, which is the root, and all its descendants. An exporter
   gets the subtree of the exported node. The data is available only by an `id` from the extension's own subtree.
 
@@ -238,9 +240,17 @@ The window that changed the node itself does not get this notification.
    nobody has touched take no RAM. A node over 16 MiB may get a buffer of its own, of exactly its size.
 5. Messages to the user: `{"type": "notify", "channel": "console", "text": "Format: XYZ"}`.
    Progress: `{"type": "progress", "fraction": 0.5, "text": "…"}` (`fraction` is from 0 to 1 or `null`).
-6. The answer to `import`: `{"result": "done"}`, `{"result": "not_mine"}` or an error with `text`.
+6. The answer to `import`: `{"result": "done", "main": [2]}`, `{"result": "not_mine"}` or an error with `text`.
+   The optional `main` lists the main nodes by their numbers: those that represent the file, for example the final
+   geometry of an optimization, or of each molecule when the file has several. It is a fact about the file and not a
+   command to open a window. Without `main` the main node is the root; numbers of unknown nodes are skipped with a
+   warning.
 7. The host closes the channel, waits for the process to end, and only then turns the buffers into arenas and builds
    the nodes: while the process is alive, it can write to the buffers. The data is not copied after parsing.
+8. Depending on the settings the host opens the main nodes, without asking anything: in the default program for the type
+   of the node, or in the only program that supports the type. By default it does so for the files given on the command
+   line and not for those imported later (`import_file_rules` in `config.yaml`, "File import" in the settings), and it
+   opens at most 10 nodes of the files imported at once.
 
 ## Export
 

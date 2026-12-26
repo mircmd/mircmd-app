@@ -52,41 +52,14 @@ class ProjectWindowConfig(BaseModel):
         return value
 
 
-class NodeTypeImportConfig(BaseModel):
-    """Configuration for importing a specific node type."""
+class ImportFileRulesConfig(BaseModel):
+    """Whether the main nodes of a file are opened when it has been imported."""
 
-    open_nodes_on_startup: bool = True
-    open_nodes_on_import: bool = False
-    programs_ids: list[str] = Field(
-        default_factory=list,
-        description="List of program ids to open the node with. If empty list, will open with the default program.",
+    open_nodes_on_startup: bool = Field(default=True, description="Files given on the command line")
+    open_nodes_on_import: bool = Field(default=False, description="Files imported into the project later")
+    max_opened_nodes: int = Field(
+        default=10, ge=1, description="How many nodes are opened for the files imported at once: each is a process"
     )
-
-
-class ImportFileRulesConfig(NodeTypeImportConfig):
-    node_types: dict[str, NodeTypeImportConfig] = Field(
-        default_factory=dict,
-        description="Per-node-type import configuration. "
-        "Keys are node type identifiers (e.g., 'atomic_coordinates', 'molecule'). ",
-    )
-
-    def get_open_on_startup(self, node_type: str) -> bool:
-        """Get open_nodes_in_temporary_project setting for a specific node type."""
-        if node_type in self.node_types:
-            return self.node_types[node_type].open_nodes_on_startup
-        return self.open_nodes_on_startup
-
-    def get_open_on_import(self, node_type: str) -> bool:
-        """Get open_nodes_in_current_project setting for a specific node type."""
-        if node_type in self.node_types:
-            return self.node_types[node_type].open_nodes_on_import
-        return self.open_nodes_on_import
-
-    def get_programs(self, node_type: str) -> list[str]:
-        """Get programs list for a specific node type."""
-        if node_type in self.node_types:
-            return self.node_types[node_type].programs_ids
-        return self.programs_ids
 
 
 class UpdatesConfig(BaseModel):

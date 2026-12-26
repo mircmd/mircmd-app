@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from mir_commander import __version__
 from mir_commander.about import About
 from mir_commander.app_config import AppConfig, ApplyCallbacks
+from mir_commander.auto_open import AutoOpen
 from mir_commander.docks.console_dock import ConsoleDock
 from mir_commander.docks.program_control_panel import ProgramControlPanelDock
 from mir_commander.docks.project_dock.project_dock import ProjectDock
@@ -50,6 +51,13 @@ class Docks:
     console: ConsoleDock
 
 
+@dataclass
+class ImportRequest:
+    path: Path
+    parent: Item | None  # None: the top of the project
+    at_startup: bool  # the file was given on the command line
+
+
 class ProjectWindow(QMainWindow):
     quit_application_signal = Signal()
 
@@ -64,7 +72,7 @@ class ProjectWindow(QMainWindow):
         self._programs_control_panels: dict[str, ProgramControlPanelDock] = {}
 
         # Files are imported one after another: each by extension processes, without blocking the window.
-        self._imports: deque[tuple[Path, Item | None]] = deque()
+        self._imports: deque[ImportRequest] = deque()
         self._import_job: ImportJob | None = None
         self._import_progress: QProgressDialog | None = None
 
@@ -72,6 +80,7 @@ class ProjectWindow(QMainWindow):
         self.project_config = ProjectConfig()
         self.config = app_config.project_window
         self.app_apply_callbacks = app_apply_callbacks
+        self._auto_open = AutoOpen(self)
         self.apply_callbacks = ApplyCallbacks()
 
         self.apply_callbacks.add(self._set_mainwindow_title)
@@ -113,19 +122,21 @@ class ProjectWindow(QMainWindow):
             logger.error("Failed to open license file: %s", license.errorString())
             return ""
 
-    def import_file(self, file_path: Path, parent: Item | None = None):
+    def import_file(self, file_path: Path, parent: Item | None = None, at_startup: bool = False):
         """Queues the file; it is imported after the files queued before it."""
-        self._imports.append((file_path, parent))
+        self._imports.append(ImportRequest(file_path, parent, at_startup))
         if self._import_job is None:
             self._next_import()
 
     def _next_import(self):
         if not self._imports:
+            for message in self._auto_open.finish():
+                self.docks.console.append(message)
             return
-        file_path, parent = self._imports.popleft()
-        job = cast("Application", QApplication.instance()).file_importer.import_file(file_path)
-        job.finished.connect(lambda root, error, messages: self._import_finished(job, parent, root, error, messages))
-        progress = QProgressDialog(self.tr("Importing {}…").format(file_path.name), self.tr("Cancel"), 0, 0, self)
+        request = self._imports.popleft()
+        job = cast("Application", QApplication.instance()).file_importer.import_file(request.path)
+        job.finished.connect(lambda root, error, messages: self._import_finished(request, root, error, messages))
+        progress = QProgressDialog(self.tr("Importing {}…").format(request.path.name), self.tr("Cancel"), 0, 0, self)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.canceled.connect(job.cancel)
         job.progress.connect(lambda fraction, text: self._import_progressed(progress, fraction, text))
@@ -142,27 +153,32 @@ class ProjectWindow(QMainWindow):
             progress.setMaximum(1000)
             progress.setValue(int(fraction * 1000))
 
-    def _import_finished(self, job: ImportJob, parent: Item | None, root: Item | None, error: str, messages: list[str]):
+    def _import_finished(self, request: ImportRequest, root: Item | None, error: str, messages: list[str]):
         if self._import_progress is not None:
             self._import_progress.hide()
             self._import_progress.deleteLater()
         self._import_job, self._import_progress = None, None
         if root is None:
-            logger.error("Failed to import file %s: %s", job.path, error)
+            logger.error("Failed to import file %s: %s", request.path, error)
             self.docks.console.append(
-                self.tr("Error importing file {file_path}: {e}").format(file_path=job.path, e=error)
+                self.tr("Error importing file {file_path}: {e}").format(file_path=request.path, e=error)
             )
             self.status_bar.showMessage(self.tr("Failed to import file"), 5000)
         else:
-            parent_item = self._item_model.invisibleRootItem() if parent is None else parent
-            parent_item.appendRow(root)
-            if parent is not None:
-                self.mdi_area.nodes_inserted(parent, parent.rowCount() - 1, root)
-            self.docks.console.append(f"Imported file: {job.path}")
-            for message in messages:
-                self.docks.console.append(message)
-            self.status_bar.showMessage(self.tr("File imported successfully"), 3000)
+            self._add_imported(request, root, messages)
         self._next_import()
+
+    def _add_imported(self, request: ImportRequest, root: Item, messages: list[str]):
+        parent = request.parent
+        parent_item = self._item_model.invisibleRootItem() if parent is None else parent
+        parent_item.appendRow(root)
+        if parent is not None:
+            self.mdi_area.nodes_inserted(parent, parent.rowCount() - 1, root)
+        self.docks.console.append(f"Imported file: {request.path}")
+        for message in messages:
+            self.docks.console.append(message)
+        self.status_bar.showMessage(self.tr("File imported successfully"), 3000)
+        self._auto_open.file_imported(root, request.at_startup)
 
     def show_node_types(self):
         """The packages were read again: the nodes and the windows get the icons and names of types declared now."""
@@ -427,13 +443,17 @@ class ProjectWindow(QMainWindow):
     def open_item(self, item: Item):
         """Open the item in the default program for its type; without one, in the program the user chooses."""
         programs = item.get_supported_programs()
-        program_id = self.app_config.default_programs.get(item.get_type())
-        if program_id not in {program.manifest.metadata.id for program in programs}:
-            if program_id is not None:
-                logger.warning("Default program %s cannot open nodes of type %s", program_id, item.get_type())
-            program_id = self._choose_program(item, programs)
+        program_id = self.default_program(item, programs) or self._choose_program(item, programs)
         if program_id is not None:
             self.mdi_area.open_program(item, program_id)
+
+    def default_program(self, item: Item, programs: list[ProgramExtension]) -> str | None:
+        """The program the user chose for nodes of this type, if it is one of the programs."""
+        program_id = self.app_config.default_programs.get(item.get_type())
+        if program_id is None or program_id in {program.manifest.metadata.id for program in programs}:
+            return program_id
+        logger.warning("Default program %s cannot open nodes of type %s", program_id, item.get_type())
+        return None
 
     def _choose_program(self, item: Item, programs: list[ProgramExtension]) -> str | None:
         """Ask the user which program opens the item and remember it as the default one if the user says so."""

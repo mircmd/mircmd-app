@@ -256,6 +256,18 @@
             <numerusform> hours</numerusform>
         </translation>
     </message>
+    <message>
+        <source>File import</source>
+        <translation>File import</translation>
+    </message>
+    <message>
+        <source>Open the files given at startup</source>
+        <translation>Open the files given at startup</translation>
+    </message>
+    <message>
+        <source>Open the files imported into the project</source>
+        <translation>Open the files imported into the project</translation>
+    </message>
 </context>
 <context>
     <name>NewVersionNotification</name>
@@ -642,6 +654,17 @@
     <message>
         <source>Close</source>
         <translation>Close</translation>
+    </message>
+</context>
+<context>
+    <name>AutoOpen</name>
+    <message>
+        <source>Not opened, several programs can do it: {}. Double-click the node and choose the default program.</source>
+        <translation>Not opened, several programs can do it: {}. Double-click the node and choose the default program.</translation>
+    </message>
+    <message>
+        <source>Opened nodes: {opened}. Not opened, over the limit: {left}.</source>
+        <translation>Opened nodes: {opened}. Not opened, over the limit: {left}.</translation>
     </message>
 </context>
 </TS>

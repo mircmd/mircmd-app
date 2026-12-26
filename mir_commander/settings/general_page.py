@@ -32,6 +32,10 @@ class General(BasePage):
         interface_group_box.setLayout(interface_layout)
         layout.addWidget(interface_group_box)
 
+        import_group_box = QGroupBox(self.tr("File import"))
+        import_group_box.setLayout(self._import_ui)
+        layout.addWidget(import_group_box)
+
         updates_group_box = QGroupBox(self.tr("Updates"))
         updates_layout = QVBoxLayout()
         updates_layout.addLayout(self._updates_ui)
@@ -46,6 +50,8 @@ class General(BasePage):
         self._backup["language"] = self.app_config.language
         self._backup["font_family"] = self.app_config.font.family
         self._backup["font_size"] = self.app_config.font.size
+        self._backup["open_nodes_on_startup"] = self.app_config.import_file_rules.open_nodes_on_startup
+        self._backup["open_nodes_on_import"] = self.app_config.import_file_rules.open_nodes_on_import
         self._backup["check_updates_in_background"] = self.app_config.updates.check_in_background
         self._backup["updates_interval"] = self.app_config.updates.interval
 
@@ -55,6 +61,8 @@ class General(BasePage):
         self.app_config.font.family = self._backup["font_family"]
         self.app_config.font.size = self._backup["font_size"]
         self.l_font_warning.setVisible(False)
+        self.app_config.import_file_rules.open_nodes_on_startup = self._backup["open_nodes_on_startup"]
+        self.app_config.import_file_rules.open_nodes_on_import = self._backup["open_nodes_on_import"]
         self.app_config.updates.check_in_background = self._backup["check_updates_in_background"]
         self.app_config.updates.interval = self._backup["updates_interval"]
 
@@ -74,6 +82,10 @@ class General(BasePage):
         self.app_config.font.family = default_font_family
         self.app_config.font.size = default_font_size
 
+        default_rules = default_config.import_file_rules
+        self.app_config.import_file_rules.open_nodes_on_startup = default_rules.open_nodes_on_startup
+        self.app_config.import_file_rules.open_nodes_on_import = default_rules.open_nodes_on_import
+
         self.app_config.updates.check_in_background = default_config.updates.check_in_background
         self.app_config.updates.interval = default_config.updates.interval
 
@@ -82,12 +94,15 @@ class General(BasePage):
     def setup_data(self):
         self._setup_language_data()
         self._setup_font_data()
+        self._setup_import_data()
         self._setup_updates_data()
 
     def post_init(self):
         self.cb_language.currentIndexChanged.connect(self._language_changed)
         self.cb_font_family.currentIndexChanged.connect(self._font_changed)
         self.sb_font_size.valueChanged.connect(self._font_changed)
+        self.chk_open_on_startup.toggled.connect(self._open_on_startup_changed)
+        self.chk_open_on_import.toggled.connect(self._open_on_import_changed)
         self.chk_check_updates.stateChanged.connect(self._updates_changed)
         self.sb_updates_interval.valueChanged.connect(self._updates_interval_changed)
 
@@ -199,6 +214,28 @@ class General(BasePage):
 
         # Update UI state
         self._update_font_ui_state()
+
+    @property
+    def _import_ui(self) -> QVBoxLayout:
+        layout = QVBoxLayout()
+
+        self.chk_open_on_startup = QCheckBox(self.tr("Open the files given at startup"))
+        layout.addWidget(self.chk_open_on_startup)
+
+        self.chk_open_on_import = QCheckBox(self.tr("Open the files imported into the project"))
+        layout.addWidget(self.chk_open_on_import)
+
+        return layout
+
+    def _setup_import_data(self):
+        self.chk_open_on_startup.setChecked(self.app_config.import_file_rules.open_nodes_on_startup)
+        self.chk_open_on_import.setChecked(self.app_config.import_file_rules.open_nodes_on_import)
+
+    def _open_on_startup_changed(self, checked: bool):
+        self.app_config.import_file_rules.open_nodes_on_startup = checked
+
+    def _open_on_import_changed(self, checked: bool):
+        self.app_config.import_file_rules.open_nodes_on_import = checked
 
     @property
     def _updates_ui(self) -> QVBoxLayout:

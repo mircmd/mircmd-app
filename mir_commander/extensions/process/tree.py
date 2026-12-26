@@ -11,12 +11,14 @@ from mir_commander.item import Item
 
 def node_json(item: Item) -> dict[str, Any]:
     """The node and all its descendants, without their data."""
+    main = {"main": True} if item.is_main() else {}
     return {
         "id": item.get_id(),
         "name": item.text(),
         "type": item.get_type(),
         "size": item.get_node_data().size,
         "version": item.get_version(),
+        **main,
         "children": [node_json(child) for child in children(item)],
     }
 

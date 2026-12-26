@@ -137,6 +137,6 @@ def main():
     app = Application(extensions_manager, [])
 
     for file in args.files:
-        app.project_window.import_file(file)
+        app.project_window.import_file(file, at_startup=True)
 
     sys.exit(app.run())

@@ -12,7 +12,8 @@ node larger than LARGE_NODE gets an arena of its own, returned to the system whe
 A segment is an anonymous shared memory object with file descriptors: memfd on Linux, an immediately
 unlinked POSIX shm object on macOS, so nothing is left behind if the process dies. Besides the writable
 descriptor a segment may have a read-only one, the one extension processes get for arenas: a write
-through their mapping is a crash of the extension, not a change of the data. Windows has no such
+through their mapping is a crash of the extension, not a change of the data. On Linux that descriptor can
+be opened again for writing through /proc, so seals keep the promise there. Windows has no such
 descriptors here; there the segments are anonymous mappings, and extension processes are not supported.
 
 Small nodes share memory pages, so a process that maps an arena also sees, read-only, the neighbours.
@@ -21,6 +22,7 @@ Small nodes share memory pages, so a process that maps an arena also sees, read-
 import bisect
 import ctypes
 import itertools
+import logging
 import mmap
 import os
 import secrets
@@ -28,6 +30,11 @@ import sys
 import threading
 from collections import deque
 from collections.abc import Buffer, Iterable
+
+if sys.platform == "linux":
+    import fcntl
+
+logger = logging.getLogger(__name__)
 
 ARENA_SIZE = 64 << 20
 DESCRIPTORS = 10240  # the soft limit of open descriptors the host asks for
@@ -70,8 +77,8 @@ def _anonymous_fds(size: int, readonly: bool) -> tuple[int | None, int | None]:
     """A new shared memory object of `size` bytes: its writable descriptor and, if asked, a read-only one."""
     if sys.platform == "win32":
         return None, None
-    if hasattr(os, "memfd_create"):
-        fd = os.memfd_create("mircmd-nodes", getattr(os, "MFD_CLOEXEC", 1))
+    if sys.platform == "linux":
+        fd = os.memfd_create("mircmd-nodes", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
         ro_fd = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC) if readonly else None
     else:
         import _posixshmem
@@ -85,6 +92,8 @@ def _anonymous_fds(size: int, readonly: bool) -> tuple[int | None, int | None]:
             _posixshmem.shm_unlink(name)  # the descriptors keep the memory alive
     try:
         os.ftruncate(fd, size)  # macOS: only once, the size of a segment is fixed
+        if sys.platform == "linux":  # the same: a process that shrank a segment would crash the host with SIGBUS
+            fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW)
     except OSError:
         os.close(fd)
         if ro_fd is not None:
@@ -105,6 +114,16 @@ class Segment:
         self.address = ctypes.addressof(anchor)  # stays valid while the mapping is open
         del anchor
 
+    def forbid_writing(self):
+        """From now on nobody can map the segment for writing; the mappings there are, the host's one, still write.
+
+        Only Linux needs it: on macOS a read-only descriptor cannot be opened again for writing."""
+        if sys.platform == "linux" and self.fd is not None:
+            try:
+                fcntl.fcntl(self.fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_FUTURE_WRITE | fcntl.F_SEAL_SEAL)
+            except OSError as e:  # Linux older than 5.1
+                logger.warning("Extensions can write to the shared memory of nodes, it cannot be sealed: %s", e)
+
     def view(self, offset: int, size: int) -> memoryview:
         return memoryview(self.map)[offset : offset + size]
 
@@ -123,10 +142,11 @@ class Segment:
 
 
 class Arena:
-    """A segment and the free space in it."""
+    """A segment and the free space in it. Only the host writes to it, extension processes read."""
 
     def __init__(self, segment: Segment, dedicated: bool, used: Iterable[tuple[int, int]] = ()):
         """used: (offset, size) of the nodes already in the segment, e.g. written there by an importer."""
+        segment.forbid_writing()
         self.segment = segment
         self.dedicated = dedicated  # holds one large node; closed when it is freed
         self._free: list[tuple[int, int]] = []  # (offset, length), sorted, coalesced

@@ -169,7 +169,9 @@ process maps the whole segment (`mmap(NULL, size, PROT_READ[|PROT_WRITE], MAP_SH
 descriptor at once: the mapping does not need it, and a process that reads thousands of large nodes would otherwise
 hit the limit of descriptors. The process gets an arena read-only: on macOS it is a separate `O_RDONLY` descriptor,
 on Linux a `memfd` reopened through `/proc/self/fd` with `O_RDONLY`; a write to it is a SIGSEGV in the process of
-the extension.
+the extension. The descriptor of a `memfd` can be opened again for writing, so on Linux the host also seals an arena
+(`F_SEAL_FUTURE_WRITE`, Linux 5.1 or newer): a new writable mapping and `write` fail with `EPERM`. The size of a segment
+of any kind is fixed (`F_SEAL_SHRINK`, `F_SEAL_GROW` on Linux).
 
 Host → process: `{"type": "drop_segment", "seg": <integer>}`: the segment is no longer needed, the process unmaps it
 and closes the descriptor. The host sends it only when the process does not read the segment: the process has no

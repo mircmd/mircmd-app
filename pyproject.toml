@@ -96,6 +96,8 @@ bin_includes = ["libxcb-cursor.so*"]
 bundle_name = "Mir Commander"
 iconfile = "resources/building/icon.icns"
 custom_info_plist = "resources/building/macos/Info.plist"
+# Ad hoc, without a certificate: otherwise only the executable is signed, and the signature of the bundle is invalid
+codesign_identity = "-"
 
 [tool.cxfreeze.bdist_msi]
 all_users = true

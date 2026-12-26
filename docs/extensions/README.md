@@ -10,7 +10,6 @@ interface with a JSON config (UI DSL), and the host builds it.
 | `file_importer`  | reads a file and creates nodes                     | one per imported file                     |
 | `file_exporter`  | writes a node to a file                            | one per export                            |
 | `program`        | a window that shows or edits a subtree of nodes    | one per window                            |
-| `icons`          | icons of node types, no code                       | none                                      |
 
 The host's code is in `mir_commander/extensions/process/`, the node data in `mir_commander/node_data.py`.
 The Rust SDK for extension authors is the crate `sdk` of the `mircmd-api-extensions` repository.
@@ -25,11 +24,11 @@ macOS and Linux are supported. Windows is not supported yet: the host says so wh
   manifest.yaml
   bin/macos-arm64/<file>           executables, one per platform
   bin/linux-x86_64/<file>
-  ...                              any files of the extension: schemas, resources
+  ...                              any files of the extension: icons, schemas, resources
 ```
 
 ```yaml
-type: program                 # file_importer | file_exporter | program | icons
+type: program                 # file_importer | file_exporter | program
 protocol: 1                   # the version of the protocol the host speaks to the process
 min_host_version: 0.3.0       # the oldest Mir Commander that has everything the package uses
 metadata:
@@ -37,10 +36,15 @@ metadata:
   version: 1.0.0
   publisher: Mir Commander Team   # who made the package, free text: shown as is in the list of extensions
   description: ...
-executable:                   # icons have none; the key is the platform
+executable:                   # the key is the platform
   macos-arm64: bin/macos-arm64/molecular-visualizer
   linux-x86_64: bin/linux-x86_64/molecular-visualizer
+node_types:                   # optional, for any type of package: the node types the package brings in
+  - id: mircmd:chemistry:molecule
+    name: Molecule            # the name the user sees
+    icon: icons/molecule.svg  # optional
 program:                      # only for program
+  icon: icons/program.svg     # optional
   supported_node_types: [mircmd:chemistry:atomic_coordinates]
   capabilities: [project.write]          # the only capability: writing to nodes
   control_panel: {apply_for_all: true}   # there is a control panel
@@ -50,6 +54,7 @@ file_exporter:                # only for file_exporter
   formats:
     - id: xyz
       name: XYZ
+      icon: icons/xyz.svg     # optional
       extensions: [xyz]
       supported_node_types: [mircmd:chemistry:atomic_coordinates]
       settings_schema: schemas/xyz.schema.json   # JSON Schema of the settings, a path inside the package
@@ -67,12 +72,20 @@ file_exporter:                # only for file_exporter
 - The platform is the key of `executable`: `macos-arm64`, `macos-x86_64`, `linux-arm64`, `linux-x86_64`,
   `windows-x86_64`, `windows-arm64`. Any other key is an error of the manifest.
 - What is checked when a package is loaded: the manifest matches the schema (extra fields are an error, also in
-  `metadata`, and so is `metadata.id`; there is exactly the section of the package's own kind; `icons` have no
-  `executable`, the other kinds have one); the executable for the current platform exists, is inside the package
-  after links are resolved, and has the execute bit; on macOS it has no quarantine attribute
-  `com.apple.quarantine` (otherwise Gatekeeper would not let it run); no link leads outside the package. A broken
-  package is an error of that package only.
-- `icons`: next to the manifest there is `extension.json`, a dictionary "node type → path to the picture".
+  `metadata`, and so is `metadata.id`; there is exactly the section of the package's own kind); the executable for
+  the current platform exists, is inside the package after links are resolved, and has the execute bit; on macOS it
+  has no quarantine attribute `com.apple.quarantine` (otherwise Gatekeeper would not let it run); the icons and the
+  settings schemas exist and are inside the package; no link leads outside the package. A broken package is an error
+  of that package only.
+- **Icons** are declared by what they belong to: a node type, a program, an export format. An icon is an SVG or PNG
+  file of the package. The host shows the icon of a node type in the project tree and in the title of a program
+  window, the icon of a program where the user chooses a program for a node, the icon of a format in the export
+  dialog. A node whose type has no icon gets the host's icon of an unknown type; a program or a format without an
+  icon is shown by its name only.
+- **Node types.** A type is declared by the package that brings it in, usually the importer that creates its nodes.
+  Extensions may use types that no package declares. If several packages declare the same type, the first one loaded
+  (publishers, then packages, in the order of the names of their directories) says what its nodes look like, and the
+  host logs a warning about the others.
 - The working directory of the process is the package directory.
 
 ### macOS: signing

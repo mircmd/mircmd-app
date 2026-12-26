@@ -22,7 +22,7 @@ from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.process.files import ExportJob
 from mir_commander.item import Item
 from mir_commander.schema_settings_widget import SchemaSettingsWidget
-from mir_commander.utils import sanitize_filename
+from mir_commander.utils import load_icon, sanitize_filename
 
 
 class ExportFileDialog(QDialog):
@@ -91,7 +91,7 @@ class ExportFileDialog(QDialog):
             for fmt in sorted(
                 self._file_exporter.get_formats(extension, self._node.get_type()), key=lambda fmt: fmt.name
             ):
-                self._format_combo_box.addItem(fmt.name, fmt)
+                self._format_combo_box.addItem(load_icon(fmt.icon), fmt.name, fmt)
         self._format_combo_box.blockSignals(False)
         self._format_changed()
 

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from mir_commander.extensions.extensions_manager import ProgramExtension
 from mir_commander.node_data import NodeData
+from mir_commander.utils import load_icon
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
@@ -33,10 +34,16 @@ class Item(QStandardItem):
         self._id = Item._id_counter
         Item._by_id[self._id] = self
 
-        if icon_path := cast("Application", QApplication.instance()).icons.get_icon_path(self._type):
-            self.setIcon(QIcon(str(icon_path)))
-        else:
+        self.show_type()
+
+    def show_type(self):
+        """The icon and the name of the type, as the packages declare them now."""
+        node_type = cast("Application", QApplication.instance()).extensions_manager.get_node_type(self._type)
+        if node_type is None or node_type.icon is None:
             self.setIcon(QIcon(":/core/icons/unknown_node_type.png"))
+        else:
+            self.setIcon(load_icon(node_type.icon))
+        self.setToolTip(node_type.name if node_type is not None else "")
 
     def get_id(self) -> int:
         return self._id

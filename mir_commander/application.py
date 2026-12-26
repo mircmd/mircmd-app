@@ -10,7 +10,6 @@ from mir_commander.consts import DIR
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.file_importer import FileImporter
-from mir_commander.extensions.icons import Icons
 from mir_commander.extensions.process.program import ProgramProcess, extensions_reloaded
 from mir_commander.extensions.program import Program
 from mir_commander.project_window import ProjectWindow
@@ -27,7 +26,6 @@ class Application(QApplication):
         self._quitting = False
 
         self.extensions_manager = extensions_manager
-        self.icons = Icons(self.extensions_manager)
         self.file_importer = FileImporter(self.extensions_manager)
         self.file_exporter = FileExporter(self.extensions_manager)
         self.program = Program(self.extensions_manager)
@@ -171,6 +169,7 @@ class Application(QApplication):
     def _extensions_reloaded(self, changed: set[str], removed: set[str]):
         packages = {p.manifest.metadata.id: p.package for p in self.extensions_manager.get_programs() if p.package}
         extensions_reloaded(changed, removed, packages)
+        self.project_window.show_node_types()
 
     def run(self) -> int:
         self.project_window.show()

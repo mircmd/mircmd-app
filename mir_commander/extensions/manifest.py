@@ -1,7 +1,7 @@
 """manifest.yaml of an extension package (docs/extensions/README.md, "Package and manifest")."""
 
 from enum import Enum
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -11,6 +11,8 @@ PROJECT_WRITE = "project.write"
 CAPABILITIES = {PROJECT_WRITE}
 # The keys of `executable` (docs/extensions/README.md), as process.package.platform_key() makes them.
 PLATFORMS = frozenset({"macos-arm64", "macos-x86_64", "linux-arm64", "linux-x86_64", "windows-x86_64", "windows-arm64"})
+# An icon of the package: a path in it.
+IconPath = Annotated[str, Field(pattern=r"\.(svg|png)$")]
 
 
 class Metadata(BaseModel):
@@ -25,8 +27,18 @@ class Metadata(BaseModel):
     description: str
 
 
+class NodeTypeSection(BaseModel):
+    """A type of nodes the package brings into projects, and what its nodes look like."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    # The name the user sees.
+    name: str = Field(min_length=1)
+    icon: IconPath | None = None
+
+
 class ExtensionType(str, Enum):
-    ICONS = "icons"
     FILE_IMPORTER = "file_importer"
     FILE_EXPORTER = "file_exporter"
     PROGRAM = "program"
@@ -42,6 +54,7 @@ class ControlPanelSection(BaseModel):
 class ProgramSection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    icon: IconPath | None = None
     supported_node_types: list[str] = Field(min_length=1)
     capabilities: list[str] = Field(default_factory=list)
     # The program has a control panel; its blocks come from the program itself.
@@ -60,6 +73,7 @@ class ExportFormatSection(BaseModel):
 
     id: str
     name: str
+    icon: IconPath | None = None
     extensions: list[str]
     supported_node_types: list[str]
     # A JSON Schema of the format's settings: a path in the package.
@@ -82,24 +96,26 @@ class ExtensionManifest(BaseModel):
     min_host_version: str = Field(pattern=PATTERN)
     metadata: Metadata
     # The executable for each platform ("macos-arm64": "bin/macos-arm64/name"), a path in the package.
-    executable: dict[str, str] = Field(default_factory=dict)
+    executable: dict[str, str] = Field(min_length=1)
+    # The node types the package declares; a package of any type may do it, usually the importer that creates them.
+    node_types: list[NodeTypeSection] = Field(default_factory=list)
     program: ProgramSection | None = None
     file_importer: FileImporterSection | None = None
     file_exporter: FileExporterSection | None = None
 
     @model_validator(mode="after")
     def _check_type(self) -> Self:
-        """The section of the type and no other; an executable for every type but icons, for known platforms."""
+        """The section of the type and no other; executables for known platforms; every node type declared once."""
         sections = {"program": self.program, "file_importer": self.file_importer, "file_exporter": self.file_exporter}
         present = {name for name, section in sections.items() if section is not None}
-        expected = set() if self.type is ExtensionType.ICONS else {self.type.value}
-        if present != expected:
-            wanted = f"the section {self.type.value}" if expected else "no sections"
-            raise ValueError(f"a {self.type.value} package has {wanted}, not {sorted(present) or 'none'}")
-        if (self.type is ExtensionType.ICONS) == bool(self.executable):
-            raise ValueError("icons have no executable" if self.executable else "the executable is missing")
+        if present != {self.type.value}:
+            raise ValueError(
+                f"a {self.type.value} package has the section {self.type.value}, not {sorted(present) or 'none'}"
+            )
         if unknown := sorted(set(self.executable) - PLATFORMS):
             raise ValueError(
                 f"unknown platforms {', '.join(unknown)}; the platforms are {', '.join(sorted(PLATFORMS))}"
             )
+        if len({node_type.id for node_type in self.node_types}) != len(self.node_types):
+            raise ValueError("node_types must have unique ids")
         return self

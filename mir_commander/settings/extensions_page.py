@@ -58,9 +58,6 @@ class Extensions(BasePage):
         for program in extensions_manager.get_programs():
             extensions.append((program, self.tr("Program")))
 
-        for icon in extensions_manager.get_icons():
-            extensions.append((icon, self.tr("Icons")))
-
         for extension, extension_type in extensions:
             metadata = extension.manifest.metadata
 

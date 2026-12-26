@@ -74,7 +74,7 @@ def child[W: QWidget](parent: QWidget, cls: type[W]) -> W:
 @pytest.fixture
 def qapp(monkeypatch):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(app, "icons", SimpleNamespace(get_icon_path=lambda _: None), raising=False)
+    monkeypatch.setattr(app, "extensions_manager", SimpleNamespace(get_node_type=lambda _: None), raising=False)
     return app
 
 

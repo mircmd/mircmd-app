@@ -83,7 +83,7 @@ def qapp():
 
 @pytest.fixture
 def item(qapp, monkeypatch):
-    monkeypatch.setattr(qapp, "icons", SimpleNamespace(get_icon_path=lambda _: None), raising=False)
+    monkeypatch.setattr(qapp, "extensions_manager", SimpleNamespace(get_node_type=lambda _: None), raising=False)
     monkeypatch.setattr(qapp, "program", SimpleNamespace(get_supported_programs=lambda _: []), raising=False)
     return Item("Coordinates", NODE_TYPE, atomic_coordinates([8], [1.25], [-2.5], [0.0]))
 

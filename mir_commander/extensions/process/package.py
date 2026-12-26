@@ -29,6 +29,17 @@ def check_package(root: Path) -> list[str]:
     return errors
 
 
+def resolve_file(root: Path, path: str, what: str) -> Path:
+    """The file of the package the manifest names; ValueError if it is outside the package or missing."""
+    root = root.resolve()
+    file = (root / path).resolve()
+    if not file.is_relative_to(root):
+        raise ValueError(f"the {what} {path} is outside the package")
+    if not file.is_file():
+        raise ValueError(f"the {what} {path} is missing")
+    return file
+
+
 def resolve_executable(root: Path, executables: dict[str, str]) -> Path:
     """The executable for this platform; ValueError says why there is none or why it cannot run."""
     if sys.platform == "win32":
@@ -37,12 +48,7 @@ def resolve_executable(root: Path, executables: dict[str, str]) -> Path:
     if key not in executables:
         available = ", ".join(sorted(executables)) or "none"
         raise ValueError(f"no executable for {key} (the package has: {available})")
-    root = root.resolve()
-    path = (root / executables[key]).resolve()
-    if not path.is_relative_to(root):
-        raise ValueError(f"the executable {executables[key]} is outside the package")
-    if not path.is_file():
-        raise ValueError(f"the executable {executables[key]} is missing")
+    path = resolve_file(root, executables[key], "executable")
     if not os.access(path, os.X_OK):
         raise ValueError(f"the executable {executables[key]} is not executable (chmod +x)")
     if _quarantined(path):

@@ -29,6 +29,7 @@ from mir_commander.docks.project_dock.project_dock import ProjectDock
 from mir_commander.export_item_dialog import ExportFileDialog
 from mir_commander.extensions.extensions_manager import ProgramExtension
 from mir_commander.extensions.process.files import ImportJob
+from mir_commander.extensions.process.tree import children, walk
 from mir_commander.item import Item
 from mir_commander.mdi_area import MdiArea
 from mir_commander.open_item_dialog import OpenItemDialog
@@ -162,6 +163,13 @@ class ProjectWindow(QMainWindow):
                 self.docks.console.append(message)
             self.status_bar.showMessage(self.tr("File imported successfully"), 3000)
         self._next_import()
+
+    def show_node_types(self):
+        """The packages were read again: the nodes and the windows get the icons and names of types declared now."""
+        for root in children(self._item_model.invisibleRootItem()):
+            for item in walk(root):
+                item.show_type()
+        self.mdi_area.update_titles()
 
     @property
     def programs_control_panels(self) -> dict[str, ProgramControlPanelDock]:

@@ -228,6 +228,10 @@ class MdiArea(QMdiArea):
             error_dialog.setInformativeText(error_message)
             error_dialog.show()
 
+    def update_titles(self):
+        for window in self.subWindowList():
+            window.update_title()
+
     def nodes_inserted(self, parent: QStandardItem, row: int, item: QStandardItem):
         """Nodes were added to the project: programs that show the parent get them."""
         for window in self.subWindowList():

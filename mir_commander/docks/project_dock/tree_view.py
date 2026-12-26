@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QTreeView
 
 from mir_commander.docks.project_dock.config import TreeConfig
 from mir_commander.item import Item
+from mir_commander.utils import load_icon
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
@@ -57,7 +58,7 @@ class TreeView(QTreeView):
         if programs := item.get_supported_programs():
             open_with_menu = QMenu(self.tr("Open With"))
             for program in programs:
-                action = QAction(text=program.manifest.metadata.name, parent=open_with_menu)
+                action = QAction(load_icon(program.icon), program.manifest.metadata.name, open_with_menu)
                 action.triggered.connect(trigger(program.manifest.metadata.id))
                 open_with_menu.addAction(action)
             result.addMenu(open_with_menu)

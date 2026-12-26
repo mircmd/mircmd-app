@@ -1,3 +1,4 @@
+from pathlib import Path
 from re import fullmatch
 from typing import Any
 
@@ -10,6 +11,7 @@ class FileExportFormat(BaseModel):
 
     id: str = Field(min_length=1)
     name: str = Field(min_length=1)
+    icon: Path | None = None
     extensions: list[str] = Field(min_length=1)
     supported_node_types: list[str] = Field(min_length=1)
     settings_schema: dict[str, Any] | None = None

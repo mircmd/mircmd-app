@@ -25,8 +25,8 @@
     </message>
     <message>
         <location filename="../../mir_commander/ui/about.py" line="61"/>
-        <source>A modern, powerful graphical user interface for molecular structure modeling.</source>
-        <translation>A modern, powerful graphical user interface for molecular structure modeling.</translation>
+        <source>An extensible environment for scientific and engineering applications.</source>
+        <translation>An extensible environment for scientific and engineering applications.</translation>
     </message>
     <message>
         <location filename="../../mir_commander/ui/about.py" line="68"/>

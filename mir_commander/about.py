@@ -59,17 +59,21 @@ class About(QDialog):
         layout.addStretch(1)
         layout.addWidget(
             QLabel(
-                self.tr("A modern, powerful graphical user interface for molecular structure modeling."),
+                self.tr("An extensible environment for scientific and engineering applications."),
                 wordWrap=True,
                 textInteractionFlags=Qt.TextInteractionFlag.TextSelectableByMouse,
             ),
         )
         layout.addSpacing(20)
         grid_layout = QGridLayout()
-        grid_layout.addWidget(QLabel(self.tr("Home Page:")), 0, 0)
-        grid_layout.addWidget(Link("https://mircmd.com/", "https://mircmd.com/"), 0, 1)
-        grid_layout.addWidget(QLabel("Telegram:"), 1, 0)
-        grid_layout.addWidget(Link("https://t.me/mir_commander", "https://t.me/mir_commander"), 1, 1)
+        links = (
+            (self.tr("Home Page:"), "https://mircmd.com/"),
+            ("GitHub:", "https://github.com/mircmd/mircmd-app"),
+            ("Telegram:", "https://t.me/mir_commander"),
+        )
+        for row, (label, url) in enumerate(links):
+            grid_layout.addWidget(QLabel(label), row, 0)
+            grid_layout.addWidget(Link(url, url), row, 1)
         grid_layout.setColumnStretch(1, 1)
         layout.addLayout(grid_layout)
         layout.addStretch(1)

@@ -1,6 +1,6 @@
 [project]
 name = "mir-commander"
-description = "A modern, powerful graphical user interface for molecular structure modeling."
+description = "An extensible environment for scientific and engineering applications."
 license-files = ["resources/policy/LICENSE.txt"]
 requires-python = ">=3.14.5, <4"
 dependencies = [

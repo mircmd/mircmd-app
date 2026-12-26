@@ -1,13 +1,19 @@
 # Dockerfile for building MirCommander on Linux
-# Supports: amd64, aarch64
-# Python: 3.13
+# Supports: amd64, arm64
+# Python: 3.14, as pyproject.toml requires
 
-FROM python:3.13-slim AS base
+# The AppImage does not run on a glibc older than its libraries were built for, so the older Debian is the better one
+FROM python:3.14-slim-bookworm AS base-amd64
+# The arm64 packages of PySide6 do not install on a glibc older than 2.39, and Debian 12 has 2.36
+FROM python:3.14-slim-trixie AS base-arm64
+
+FROM base-${TARGETARCH} AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    g++ \
+    libbrotli1 \
     libglib2.0-0 \
+    libgssapi-krb5-2 \
+    libxcb-cursor0 \
     make \
     patchelf \
     file \
@@ -28,27 +34,30 @@ FROM base AS dependencies
 WORKDIR /build
 
 RUN pip install --no-cache-dir uv
+# If the Python of the image does not fit pyproject.toml, fail instead of downloading another one
+ENV UV_PYTHON_DOWNLOADS=never
 
 RUN mkdir -p mir_commander
 COPY pyproject.toml uv.lock ./
 COPY mir_commander/__init__.py ./mir_commander/__init__.py
 
-
 RUN python3 -m venv .venv && \
-    .venv/bin/python -m pip install --no-cache-dir uv && \
-    VIRTUAL_ENV=.venv .venv/bin/uv sync --active --all-groups
+    VIRTUAL_ENV=.venv uv sync --active --all-groups
 
 FROM dependencies AS builder
 
+# By default cx_Freeze runs ldd only on amd64; on arm64 it does not look for libraries in the directories of the system
+ENV CX_FREEZE_BIND=ldd
+
 COPY mir_commander ./mir_commander
-COPY plugins ./plugins
 COPY resources ./resources
 COPY build_scripts ./build_scripts
 COPY Makefile ./
 
 ARG FIX_APPAIMGETOOL
+# Emulation refuses a program with the mark of AppImage, bytes 8-10 of the header
 RUN if [ "$FIX_APPAIMGETOOL" = "true" ]; then \
-    sed -i 's|AI\x02|\x00\x00\x00|' /root/.local/bin/appimagetool.AppImage; \
+    printf '\0\0\0' | dd of=/root/.local/bin/appimagetool.AppImage bs=1 seek=8 conv=notrunc; \
 fi
 
 CMD ["make", "dist-linux"]

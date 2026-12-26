@@ -8,7 +8,7 @@ BASE_URL = "https://mircmd.com"
 
 
 class DIR:
-    APP = Path(sys.executable) if FROZEN else Path(__file__).parent.parent
+    APP = Path(sys.executable).parent if FROZEN else Path(__file__).parent.parent
     HOME_MIRCMD = Path.home() / ".config" / "mircmd"
     MIRCMD_BIN = HOME_MIRCMD / "bin"
     MIRCMD_EXTENSIONS = HOME_MIRCMD / "extensions"

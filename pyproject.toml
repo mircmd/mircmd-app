@@ -89,6 +89,8 @@ include_files = [
     ],
 ]
 include_msvcr = true
+# Qt does not start under X11 without this library, and desktop distributions do not install it by default
+bin_includes = ["libxcb-cursor.so*"]
 
 [tool.cxfreeze.bdist_mac]
 bundle_name = "Mir Commander"

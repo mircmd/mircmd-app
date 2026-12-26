@@ -41,6 +41,16 @@ DESCRIPTORS = 10240  # the soft limit of open descriptors the host asks for
 LARGE_NODE = ARENA_SIZE // 4
 ALIGNMENT = 16  # node starts: enough for the f64 arrays of the layouts
 
+# Linux: <linux/memfd.h> and <linux/fcntl.h>. Not taken from `os` and `fcntl`: the AppImage runs in the Python
+# of cx_Freeze, which is built for glibc 2.17 and has neither these constants nor os.memfd_create.
+MFD_CLOEXEC = 0x1
+MFD_ALLOW_SEALING = 0x2
+F_ADD_SEALS = 1033
+F_SEAL_SEAL = 0x1
+F_SEAL_SHRINK = 0x2
+F_SEAL_GROW = 0x4
+F_SEAL_FUTURE_WRITE = 0x10
+
 _segment_ids = itertools.count(1)
 
 
@@ -73,12 +83,21 @@ def slice_size(size: int) -> int:
     return align(max(size, 1))
 
 
+def _memfd_create(name: str) -> int:
+    """An empty shared memory object of Linux which can be sealed."""
+    fd = ctypes.CDLL(None, use_errno=True).memfd_create(name.encode(), MFD_CLOEXEC | MFD_ALLOW_SEALING)
+    if fd < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    return fd
+
+
 def _anonymous_fds(size: int, readonly: bool) -> tuple[int | None, int | None]:
     """A new shared memory object of `size` bytes: its writable descriptor and, if asked, a read-only one."""
     if sys.platform == "win32":
         return None, None
     if sys.platform == "linux":
-        fd = os.memfd_create("mircmd-nodes", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+        fd = _memfd_create("mircmd-nodes")
         ro_fd = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC) if readonly else None
     else:
         import _posixshmem
@@ -93,7 +112,7 @@ def _anonymous_fds(size: int, readonly: bool) -> tuple[int | None, int | None]:
     try:
         os.ftruncate(fd, size)  # macOS: only once, the size of a segment is fixed
         if sys.platform == "linux":  # the same: a process that shrank a segment would crash the host with SIGBUS
-            fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW)
+            fcntl.fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW)
     except OSError:
         os.close(fd)
         if ro_fd is not None:
@@ -120,7 +139,7 @@ class Segment:
         Only Linux needs it: on macOS a read-only descriptor cannot be opened again for writing."""
         if sys.platform == "linux" and self.fd is not None:
             try:
-                fcntl.fcntl(self.fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_FUTURE_WRITE | fcntl.F_SEAL_SEAL)
+                fcntl.fcntl(self.fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE | F_SEAL_SEAL)
             except OSError as e:  # Linux older than 5.1
                 logger.warning("Extensions can write to the shared memory of nodes, it cannot be sealed: %s", e)
 

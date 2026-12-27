@@ -10,6 +10,7 @@ from mir_commander.consts import DIR
 from mir_commander.extensions.extensions_manager import ExtensionsManager
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.file_importer import FileImporter
+from mir_commander.extensions.icons import Icons
 from mir_commander.extensions.process.program import ProgramProcess, extensions_reloaded
 from mir_commander.extensions.program import Program
 from mir_commander.project_window import ProjectWindow
@@ -26,6 +27,7 @@ class Application(QApplication):
         self._quitting = False
 
         self.extensions_manager = extensions_manager
+        self.icons = Icons(self.extensions_manager)
         self.file_importer = FileImporter(self.extensions_manager)
         self.file_exporter = FileExporter(self.extensions_manager)
         self.program = Program(self.extensions_manager)

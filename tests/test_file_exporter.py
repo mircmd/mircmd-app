@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 from PySide6.QtGui import QStandardItemModel
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
 
 from mir_commander.docks.project_dock.config import TreeConfig
 from mir_commander.docks.project_dock.tree_view import TreeView
@@ -76,14 +76,8 @@ def line_edit(settings: SchemaSettingsWidget | None, name: str) -> QLineEdit:
     return cast(QLineEdit, settings._fields[name].widget)
 
 
-@pytest.fixture(scope="session")
-def qapp():
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture
 def item(qapp, monkeypatch):
-    monkeypatch.setattr(qapp, "extensions_manager", SimpleNamespace(get_node_type=lambda _: None), raising=False)
     monkeypatch.setattr(qapp, "program", SimpleNamespace(get_supported_programs=lambda _: []), raising=False)
     return Item("Coordinates", NODE_TYPE, atomic_coordinates([8], [1.25], [-2.5], [0.0]))
 

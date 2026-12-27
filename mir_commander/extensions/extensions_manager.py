@@ -14,7 +14,13 @@ from pydantic import ValidationError
 from mir_commander import __version__
 from mir_commander.extensions.errors import ExtensionsManagerError
 from mir_commander.extensions.export_format import FileExportFormat
-from mir_commander.extensions.manifest import CAPABILITIES, ExtensionManifest, ExtensionType
+from mir_commander.extensions.manifest import (
+    CAPABILITIES,
+    ExtensionManifest,
+    ExtensionType,
+    IconSection,
+    ManifestLoader,
+)
 from mir_commander.extensions.process.package import check_package, resolve_executable, resolve_file
 from mir_commander.sdk.base_program import BaseControlPanel, BaseProgram
 from mir_commander.versions import version_key
@@ -24,11 +30,10 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class NodeType:
-    """A type of nodes as the package that declares it wants it shown."""
+    """A type of nodes as the package that brings it in declares it."""
 
     id: str
     name: str
-    icon: Path | None
     package_id: str
 
 
@@ -39,6 +44,12 @@ class Extension:
     enabled: bool
     # What tells a changed package from the same one at a reload: its manifest and the size and time of its files.
     fingerprint: str = ""
+
+
+@dataclass
+class IconsExtension(Extension):
+    # The section of the manifest and the id of the object in it, for example ("programs", "mircmd:editor").
+    icons: dict[tuple[str, str], Path] = field(default_factory=dict)
 
 
 @dataclass
@@ -56,7 +67,6 @@ class FileExporterExtension(Extension):
 
 @dataclass
 class ProgramExtension(Extension):
-    icon: Path | None = None
     supported_node_types: list[str] = field(default_factory=list)
     program_cls: Callable[..., BaseProgram] = BaseProgram
     control_panel_cls: Callable[[], BaseControlPanel] | None = None
@@ -66,14 +76,17 @@ class ProgramExtension(Extension):
 
 @dataclass
 class ExtensionsRegistry:
+    icons: dict[str, IconsExtension] = field(default_factory=dict)
     file_importers: dict[str, FileImporterExtension] = field(default_factory=dict)
     file_exporters: dict[str, FileExporterExtension] = field(default_factory=dict)
     programs: dict[str, ProgramExtension] = field(default_factory=dict)
     node_types: dict[str, NodeType] = field(default_factory=dict)
+    # Whose icon an object has: the keys are those of IconsExtension.icons.
+    icon_owners: dict[tuple[str, str], IconsExtension] = field(default_factory=dict)
 
     def all(self) -> dict[str, Extension]:
         """Every extension by its id: the id comes from the package's directories, so it is unique."""
-        return {**self.file_importers, **self.file_exporters, **self.programs}
+        return {**self.icons, **self.file_importers, **self.file_exporters, **self.programs}
 
 
 class ExtensionsManager:
@@ -150,33 +163,31 @@ class ExtensionsManager:
             raise ExtensionsManagerError(f"Invalid package {manifest.metadata.id}: {'; '.join(errors)}")
 
         loaders = {
+            ExtensionType.ICONS: self._load_icons_extension,
             ExtensionType.FILE_IMPORTER: self._load_file_importer_extension,
             ExtensionType.FILE_EXPORTER: self._load_file_exporter_extension,
             ExtensionType.PROGRAM: self._load_program_extension,
         }
         extension = loaders[manifest.type](manifest, extension_entry)
-        node_types = self._node_types(manifest, extension_entry)
         extension.fingerprint = _fingerprint(manifest_content, extension)
         self._registry_of(manifest.type)[manifest.metadata.id] = extension
-        self._register_node_types(node_types)
+        self._register_node_types(manifest)
+        if isinstance(extension, IconsExtension):
+            self._register_icons(extension)
 
     def _registry_of(self, kind: ExtensionType) -> dict[str, Any]:
         registries: dict[ExtensionType, dict[str, Any]] = {
+            ExtensionType.ICONS: self._extensions_registry.icons,
             ExtensionType.FILE_IMPORTER: self._extensions_registry.file_importers,
             ExtensionType.FILE_EXPORTER: self._extensions_registry.file_exporters,
             ExtensionType.PROGRAM: self._extensions_registry.programs,
         }
         return registries[kind]
 
-    def _node_types(self, manifest: ExtensionManifest, entry: Path) -> list[NodeType]:
-        return [
-            NodeType(section.id, section.name, self._icon(manifest, entry, section.icon), manifest.metadata.id)
-            for section in manifest.node_types
-        ]
-
-    def _register_node_types(self, node_types: list[NodeType]):
-        """Of the packages that declare the same type the first one loaded says what its nodes look like."""
-        for node_type in node_types:
+    def _register_node_types(self, manifest: ExtensionManifest):
+        """Of the packages that declare the same type the first one loaded names it."""
+        for section in manifest.node_types:
+            node_type = NodeType(section.id, section.name, manifest.metadata.id)
             known = self._extensions_registry.node_types.setdefault(node_type.id, node_type)
             if known is not node_type:
                 logger.warning(
@@ -186,13 +197,32 @@ class ExtensionsManager:
                     known.package_id,
                 )
 
-    def _icon(self, manifest: ExtensionManifest, entry: Path, path: str | None) -> Path | None:
-        if path is None:
-            return None
-        try:
-            return resolve_file(entry, path, "icon")
-        except ValueError as error:
-            raise ExtensionsManagerError(f"Extension {manifest.metadata.id}: {error}") from error
+    def _register_icons(self, extension: IconsExtension):
+        """Of the packages with an icon for the same object the first one loaded gives it."""
+        for key in extension.icons:
+            owner = self._extensions_registry.icon_owners.setdefault(key, extension)
+            if owner is not extension:
+                logger.warning(
+                    "The icon of %s in %s of %s is ignored: %s has one",
+                    key[1],
+                    key[0],
+                    extension.manifest.metadata.id,
+                    owner.manifest.metadata.id,
+                )
+
+    def _load_icons_extension(self, manifest: ExtensionManifest, entry: Path) -> IconsExtension:
+        assert manifest.icons is not None
+        icons: dict[tuple[str, str], Path] = {}
+        errors = []
+        for section, paths in manifest.icons.model_dump().items():
+            for object_id, path in paths.items():
+                try:
+                    icons[section, object_id] = resolve_file(entry, path, "icon")
+                except ValueError as error:
+                    errors.append(f"{section}, {object_id}: {error}")
+        if errors:
+            raise ExtensionsManagerError(f"Invalid icons {manifest.metadata.id}: {'; '.join(errors)}")
+        return IconsExtension(path=entry, manifest=manifest, enabled=True, icons=icons)
 
     def _executable(self, manifest: ExtensionManifest, entry: Path) -> Path:
         try:
@@ -216,7 +246,6 @@ class ExtensionsManager:
                 FileExportFormat(
                     id=fmt.id,
                     name=fmt.name,
-                    icon=self._icon(manifest, entry, fmt.icon),
                     extensions=fmt.extensions,
                     supported_node_types=fmt.supported_node_types,
                     settings_schema=_read_schema(entry, fmt.settings_schema),
@@ -248,7 +277,6 @@ class ExtensionsManager:
             path=entry,
             manifest=manifest,
             enabled=True,
-            icon=self._icon(manifest, entry, section.icon),
             supported_node_types=section.supported_node_types,
             program_cls=partial(ProcessProgram, package=package),
             control_panel_cls=control_panel_cls,
@@ -258,6 +286,14 @@ class ExtensionsManager:
     def get_node_type(self, node_type: str) -> NodeType | None:
         """What the packages say about the type; None if no package declares it."""
         return self._extensions_registry.node_types.get(node_type)
+
+    def find_icon(self, section: IconSection, object_id: str) -> Path | None:
+        """The icon of the object, by its id in the section of the manifests; None if no package has one."""
+        owner = self._extensions_registry.icon_owners.get((section, object_id))
+        return owner.icons[section, object_id] if owner is not None else None
+
+    def get_icons(self) -> Iterable[IconsExtension]:
+        return self._extensions_registry.icons.values()
 
     def get_file_importers(self) -> Iterable[FileImporterExtension]:
         return self._extensions_registry.file_importers.values()
@@ -289,7 +325,7 @@ def _read_manifest(entry: Path) -> tuple[ExtensionManifest, str]:
         raise ExtensionsManagerError(f"Manifest file not found: {path}")
     try:
         content = path.read_text(encoding="utf-8")
-        data = yaml.safe_load(content)
+        data = yaml.load(content, ManifestLoader)
         if isinstance(data, dict) and isinstance(data.get("metadata"), dict) and "id" in data["metadata"]:
             raise ValueError("metadata.id is not written: the id is <publisher>:<name> of the package's directories")
         manifest = ExtensionManifest(**data)

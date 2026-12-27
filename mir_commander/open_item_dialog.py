@@ -1,7 +1,8 @@
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -13,7 +14,9 @@ from PySide6.QtWidgets import (
 
 from mir_commander.extensions.extensions_manager import ProgramExtension
 from mir_commander.item import Item
-from mir_commander.utils import load_icon
+
+if TYPE_CHECKING:
+    from mir_commander.application import Application
 
 
 class OpenItemDialog(QDialog):
@@ -32,10 +35,11 @@ class OpenItemDialog(QDialog):
 
     def _create_programs_list(self, programs: list[ProgramExtension]):
         self._programs_list = QListWidget()
+        icons = cast("Application", QApplication.instance()).icons
         for program in programs:
-            list_item = QListWidgetItem(program.manifest.metadata.name, self._programs_list)
-            list_item.setIcon(load_icon(program.icon))
-            list_item.setData(Qt.ItemDataRole.UserRole, program.manifest.metadata.id)
+            metadata = program.manifest.metadata
+            list_item = QListWidgetItem(icons.program(metadata.id), metadata.name, self._programs_list)
+            list_item.setData(Qt.ItemDataRole.UserRole, metadata.id)
         # Without this the first item becomes current when the list gets focus, and its frame looks like a selection.
         self._programs_list.setCurrentIndex(QModelIndex())
         self._programs_list.itemSelectionChanged.connect(self._selection_changed)

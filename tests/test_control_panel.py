@@ -1,7 +1,6 @@
 """Control panels, dialogs and menus of programs: described by the program (sdk/ui_dsl), shown by the host with Qt."""
 
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,7 +8,6 @@ from pydantic import ValidationError
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QDialogButtonBox,
     QLabel,
@@ -69,13 +67,6 @@ def child[W: QWidget](parent: QWidget, cls: type[W]) -> W:
     widget = parent.findChild(cls)
     assert widget is not None, cls.__name__
     return widget
-
-
-@pytest.fixture
-def qapp(monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(app, "extensions_manager", SimpleNamespace(get_node_type=lambda _: None), raising=False)
-    return app
 
 
 def shown_panel(tmp_path: Path) -> tuple[ProcessControlPanel, list]:

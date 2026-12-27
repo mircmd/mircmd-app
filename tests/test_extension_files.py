@@ -80,8 +80,7 @@ def test_broken_packages_are_not_loaded(tmp_path, caplog, spoil, error):
 
 def test_a_broken_package_does_not_stop_the_others(tmp_path, caplog):
     """Every package is loaded on its own: unreadable files of one are its error, not the end of the loading."""
-    node_types = {"node_types": [{"id": "test:root", "name": "Root", "icon": "icons/root.svg"}]}
-    make_package(tmp_path, "file_importer", "importer.py", {**IMPORTER, **node_types}, name="a_no_icon")
+    make_package(tmp_path, "icons", "", {"icons": {"node_types": {"test:root": "root.svg"}}}, name="a_no_icon")
     not_utf8 = tmp_path / "test" / "b_not_utf8"
     not_utf8.mkdir()
     (not_utf8 / "manifest.yaml").write_bytes(b"type: \xff\n")
@@ -89,7 +88,7 @@ def test_a_broken_package_does_not_stop_the_others(tmp_path, caplog):
     with caplog.at_level(logging.ERROR):
         extensions = manager(tmp_path)
     assert [e.manifest.metadata.id for e in extensions.get_file_importers()] == ["test:importer"]
-    assert "the icon icons/root.svg is missing" in caplog.text and "b_not_utf8/manifest.yaml" in caplog.text
+    assert "the icon root.svg is missing" in caplog.text and "b_not_utf8/manifest.yaml" in caplog.text
 
 
 def test_an_executable_for_another_platform_only(tmp_path, caplog):

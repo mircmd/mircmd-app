@@ -181,7 +181,7 @@ class ProjectWindow(QMainWindow):
         self._auto_open.file_imported(root, request.at_startup)
 
     def show_node_types(self):
-        """The packages were read again: the nodes and the windows get the icons and names of types declared now."""
+        """The packages were read again: the nodes and the windows get the icons and names their types have now."""
         for root in children(self._item_model.invisibleRootItem()):
             for item in walk(root):
                 item.show_type()

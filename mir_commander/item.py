@@ -2,12 +2,11 @@ import weakref
 from collections.abc import Buffer
 from typing import TYPE_CHECKING, Any, cast
 
-from PySide6.QtGui import QIcon, QStandardItem
+from PySide6.QtGui import QStandardItem
 from PySide6.QtWidgets import QApplication
 
 from mir_commander.extensions.extensions_manager import ProgramExtension
 from mir_commander.node_data import NodeData
-from mir_commander.utils import load_icon
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
@@ -37,12 +36,10 @@ class Item(QStandardItem):
         self.show_type()
 
     def show_type(self):
-        """The icon and the name of the type, as the packages declare them now."""
-        node_type = cast("Application", QApplication.instance()).extensions_manager.get_node_type(self._type)
-        if node_type is None or node_type.icon is None:
-            self.setIcon(QIcon(":/core/icons/unknown_node_type.png"))
-        else:
-            self.setIcon(load_icon(node_type.icon))
+        """The icon and the name of the type, as the packages have them now."""
+        application = cast("Application", QApplication.instance())
+        node_type = application.extensions_manager.get_node_type(self._type)
+        self.setIcon(application.icons.node_type(self._type))
         self.setToolTip(node_type.name if node_type is not None else "")
 
     def get_id(self) -> int:

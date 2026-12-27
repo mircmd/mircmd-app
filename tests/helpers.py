@@ -26,13 +26,17 @@ def pump(condition, seconds: float = 10.0) -> bool:
 
 def make_package(root: Path, kind: str, script: str, sections: dict[str, Any] | None = None, name: str = "") -> Path:
     """A package in root/test/<name> (its id: "test:<name>") whose executable runs tests/extensions/<script> with
-    this Python."""
+    this Python; without a script there is no executable."""
     name = name or Path(script).stem
     package = root / "test" / name
-    executable = package / "bin" / platform_key() / name
-    executable.parent.mkdir(parents=True)
-    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{EXTENSIONS / script}" "$@"\n')
-    executable.chmod(0o755)
+    package.mkdir(parents=True)
+    executables = {}
+    if script:
+        executables = {platform_key(): f"bin/{platform_key()}/{name}"}
+        executable = package / executables[platform_key()]
+        executable.parent.mkdir(parents=True)
+        executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{EXTENSIONS / script}" "$@"\n')
+        executable.chmod(0o755)
     manifest = {
         "type": kind,
         "protocol": 1,
@@ -43,7 +47,7 @@ def make_package(root: Path, kind: str, script: str, sections: dict[str, Any] | 
             "publisher": "test",
             "description": "",
         },
-        "executable": {platform_key(): f"bin/{platform_key()}/{name}"},
+        "executable": executables,
         **(sections or {}),
     }
     (package / "manifest.yaml").write_text(yaml.safe_dump(manifest))

@@ -259,7 +259,8 @@ The window that changed the node itself does not get this notification.
 8. Depending on the settings the host opens the main nodes, without asking anything: in the default program for the type
    of the node, or in the only program that supports the type. By default it does so for the files given on the command
    line and not for those imported later (`import_file_rules` in `config.yaml`, "File import" in the settings), and it
-   opens at most 10 nodes of the files imported at once.
+   opens at most 10 nodes of the files imported at once. When all files of the command line are imported, the windows
+   are tiled.
 
 ## Export
 

@@ -12,12 +12,14 @@ if TYPE_CHECKING:
 class AutoOpen(QObject):
     """Opens the main nodes of imported files without asking anything.
 
-    A batch is the files imported one after another; finish() ends it and tells what was not opened."""
+    A batch is the files imported one after another; finish() ends it: the windows of the files given at the start of
+    the application are tiled. It returns the messages about what was not opened."""
 
     def __init__(self, project_window: "ProjectWindow"):
         super().__init__(project_window)
         self._project_window = project_window
         self._rules = project_window.app_config.import_file_rules
+        self._at_startup = False
         self._opened = 0
         self._over_limit = 0
         self._undecided: list[str] = []
@@ -26,6 +28,7 @@ class AutoOpen(QObject):
         enabled = self._rules.open_nodes_on_startup if at_startup else self._rules.open_nodes_on_import
         if not enabled:
             return
+        self._at_startup |= at_startup
         for item in walk(root):
             if item.is_main():
                 self._open(item)
@@ -45,6 +48,8 @@ class AutoOpen(QObject):
             self._project_window.mdi_area.open_program(item, program_id)
 
     def finish(self) -> list[str]:
+        if self._at_startup and self._opened:
+            self._project_window.mdi_area.tileSubWindows()
         messages = []
         if self._undecided:
             text = self.tr(
@@ -54,7 +59,7 @@ class AutoOpen(QObject):
         if self._over_limit:
             text = self.tr("Opened nodes: {opened}. Not opened, over the limit: {left}.")
             messages.append(text.format(opened=self._opened, left=self._over_limit))
-        self._opened, self._over_limit, self._undecided = 0, 0, []
+        self._at_startup, self._opened, self._over_limit, self._undecided = False, 0, 0, []
         return messages
 
 

@@ -97,8 +97,6 @@ class ProjectWindow(QMainWindow):
 
         self._set_mainwindow_title()
 
-        self.mdi_area.tileSubWindows()
-
         # Settings
         self._restore_settings()
 

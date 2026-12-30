@@ -1,7 +1,17 @@
 from typing import Any
 
-from PySide6.QtCore import QAbstractAnimation, QPoint, QPropertyAnimation, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QMouseEvent, QRegion, QResizeEvent
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QCoreApplication,
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QRect,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QMouseEvent, QRegion, QResizeEvent
 from PySide6.QtWidgets import (
     QColorDialog,
     QDockWidget,
@@ -133,7 +143,25 @@ class StackItemHeader(QFrame):
         event.accept()
 
 
+def _lay_out_ancestors(widget: QWidget):
+    """Lays out the widgets around this one, up to the nearest scroll area, at once.
+
+    By themselves they are laid out one by one, each in the next pass of the event loop. A frame drawn between the
+    passes shows the neighbors of the widget squeezed or spread apart."""
+    parent = widget.parentWidget()
+    while parent is not None and not isinstance(parent, QScrollArea):
+        QCoreApplication.sendPostedEvents(parent, QEvent.Type.LayoutRequest)
+        parent = parent.parentWidget()
+
+
 class StackItemLayout(QVBoxLayout):
+    """A header and the content that it opens and closes.
+
+    The content always has its full height, the area around it shows a part of it: while the area grows or shrinks,
+    nothing is laid out again inside, and the items below only move."""
+
+    _DURATION = 200  # ms
+
     def __init__(self, title: str, widget: QWidget, expanded: bool, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
 
@@ -150,54 +178,46 @@ class StackItemLayout(QVBoxLayout):
         self._expanded = expanded
         self._widget = widget
         self._scroll_area = scroll_area
-        self._widget_height = self._widget_current_height = self._widget.sizeHint().height()
-        self._animation_max = QPropertyAnimation(scroll_area, b"maximumHeight")
-        self._animation_max.setDuration(200)
-        self._animation_min = QPropertyAnimation(scroll_area, b"minimumHeight")
-        self._animation_min.setDuration(200)
+        # The shown part of the content, from 0 to 1.
+        self._shown = 1.0 if expanded else 0.0
+        self._animation = QVariantAnimation(self)
+        self._animation.setStartValue(0.0)
+        self._animation.setEndValue(1.0)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._animation.valueChanged.connect(self._show_part)
 
         self.addWidget(StackItemHeader(title=title, layout_widget=self))
         self.addWidget(scroll_area)
-
-        if self._expanded:
-            scroll_area.setMinimumHeight(widget.sizeHint().height())
-            scroll_area.setMaximumHeight(widget.sizeHint().height())
-        else:
-            scroll_area.setMinimumHeight(0)
-            scroll_area.setMaximumHeight(0)
+        self.update_height()
 
     @property
     def expanded(self) -> bool:
         return self._expanded
 
     def update_height(self):
-        """Follows a change of the size of the content (rows added to a table), if the item is expanded."""
-        if not self._expanded or self._animation_max.state() == QAbstractAnimation.State.Running:
-            return
+        """Follows the size of the content, which changes when rows are added to a table, for example."""
         height = self._widget.sizeHint().height()
-        self._scroll_area.setMinimumHeight(height)
-        self._scroll_area.setMaximumHeight(height)
+        self._widget.setMinimumHeight(height)
+        shown_height = round(height * self._shown)
+        if self._scroll_area.maximumHeight() != shown_height:
+            self._scroll_area.setFixedHeight(shown_height)
+            _lay_out_ancestors(self._scroll_area)
+
+    def _show_part(self, shown: float):
+        self._shown = shown
+        self.update_height()
 
     def toggle_expand(self):
         self._expanded = not self._expanded
 
-        if self._expanded:
-            # Expand the group
-            self._animation_min.setStartValue(0)
-            self._animation_max.setStartValue(0)
-            self._animation_min.setEndValue(self._widget_height)
-            self._animation_max.setEndValue(self._widget_height)
-            self._animation_max.start()
-            self._animation_min.start()
-        else:
-            # Collapse the group
-            self._widget_height = self._widget.sizeHint().height()
-            self._animation_max.setStartValue(self._widget_height)
-            self._animation_min.setStartValue(self._widget_height)
-            self._animation_max.setEndValue(0)
-            self._animation_min.setEndValue(0)
-        self._animation_max.start()
-        self._animation_min.start()
+        hints = QGuiApplication.styleHints()  # kept: in a chain of calls PySide deletes accessibility() with it
+        reduced = hints.accessibility().motionPreference() == Qt.MotionPreference.ReducedMotion
+        self._animation.setDuration(0 if reduced else self._DURATION)
+        # A running animation turns back from where it is.
+        direction = QAbstractAnimation.Direction
+        self._animation.setDirection(direction.Forward if self._expanded else direction.Backward)
+        if self._animation.state() != QAbstractAnimation.State.Running:
+            self._animation.start()
 
 
 class VerticalStackLayout(QVBoxLayout):

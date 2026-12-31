@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -21,12 +22,29 @@ from mir_commander.extensions.errors import FileExporterError
 from mir_commander.extensions.export_format import FileExportFormat
 from mir_commander.extensions.file_exporter import FileExporter
 from mir_commander.extensions.process.files import ExportJob
+from mir_commander.extensions.process.tree import full_name
 from mir_commander.item import Item
 from mir_commander.schema_settings_widget import SchemaSettingsWidget
 from mir_commander.utils import sanitize_filename
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
+
+
+# The values of the schema keyword "x-default": what the initial value of a setting is taken from.
+NODE_DEFAULTS: dict[str, Callable[[Item], str]] = {"node.name": Item.text, "node.full_name": full_name}
+
+
+def with_node_defaults(schema: dict[str, Any] | None, node: Item) -> dict[str, Any] | None:
+    """The schema of the settings with the values of the node as the defaults of the properties with "x-default"."""
+    if schema is None or "properties" not in schema:
+        return schema
+    properties = dict(schema["properties"])
+    for name, config in properties.items():
+        if isinstance(config, dict) and (value := NODE_DEFAULTS.get(str(config.get("x-default")))):
+            # a string is edited in one line
+            properties[name] = {**config, "default": " ".join(value(node).splitlines())}
+    return {**schema, "properties": properties}
 
 
 class ExportFileDialog(QDialog):
@@ -115,7 +133,7 @@ class ExportFileDialog(QDialog):
             return
         key = (self._extension_combo_box.currentData().manifest.metadata.id, fmt.id)
         if key not in self._settings_widgets:
-            widget = SchemaSettingsWidget(fmt.settings_schema)
+            widget = SchemaSettingsWidget(with_node_defaults(fmt.settings_schema, self._node))
             self._settings_widgets[key] = widget
             self._settings_layout.addWidget(widget)
         self._current_settings = self._settings_widgets[key]

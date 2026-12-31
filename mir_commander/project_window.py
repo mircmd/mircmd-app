@@ -170,6 +170,8 @@ class ProjectWindow(QMainWindow):
         parent = request.parent
         parent_item = self._item_model.invisibleRootItem() if parent is None else parent
         parent_item.appendRow(root)
+        if request.at_startup:
+            self.docks.project.tree.expand(root.index())
         if parent is not None:
             self.mdi_area.nodes_inserted(parent, parent.rowCount() - 1, root)
         self.docks.console.append(f"Imported file: {request.path}")

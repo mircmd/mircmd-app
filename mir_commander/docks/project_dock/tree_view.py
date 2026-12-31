@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
@@ -11,8 +10,6 @@ from mir_commander.item import Item
 
 if TYPE_CHECKING:
     from mir_commander.application import Application
-
-logger = logging.getLogger(__name__)
 
 
 class TreeView(QTreeView):
@@ -74,12 +71,3 @@ class TreeView(QTreeView):
 
     def import_file(self, parent: Item) -> None:
         cast("Application", QApplication.instance()).project_window.import_files_dialog(parent)
-
-    def add_item(self, item: Item):
-        self._model.invisibleRootItem().appendRow(item)
-
-    def expand_top_items(self):
-        logger.debug("Expanding top items ...")
-        root_item = self._model.invisibleRootItem()
-        for i in range(root_item.rowCount()):
-            self.setExpanded(self._model.indexFromItem(root_item.child(i)), True)

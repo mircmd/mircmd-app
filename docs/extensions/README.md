@@ -281,6 +281,9 @@ The window that changed the node itself does not get this notification.
 - of a property: `title` is the label (the name without it), `description` is the tooltip, `default` is the initial
   value; a property that is not in `required` gets a "Use" checkbox, checked if there is a `default`; an unchecked
   property is left out of the settings;
+- of a `string` property: `x-default`, a keyword of Mir Commander, takes the initial value from the exported node instead
+  of `default`: `node.name` is its name, `node.full_name` its path in the project, "file/molecule/coordinates". An unknown
+  value is skipped, so keep a `default` next to it;
 - `enum` is a drop-down list; `boolean` is a checkbox; `string` is a line of text; `integer` with `minimum`,
   `maximum`, `exclusiveMinimum`, `exclusiveMaximum` within a 32-bit integer is a spin box; any other `integer` and
   `number` are a field with a JSON number; everything else (arrays, objects) is a field with the JSON of the property.

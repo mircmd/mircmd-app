@@ -1,6 +1,6 @@
 """An extension process and what the host keeps for it (docs/extensions/README.md).
 
-ExtensionProcess starts the executable of a package with one end of a socket pair, says hello, logs its
+ExtensionProcess starts the executable of a package with one end of a channel, says hello, logs its
 stdout and stderr, and answers the requests every kind of extension makes: `staging` (writable buffers),
 `node_data` (a lease of a node's bytes, see locks.py), `release`, `log`. The rest goes to the owner (an import, an
 export, a program) through `on_message`; the owner answers requests with reply(). An error of the owner's
@@ -22,8 +22,6 @@ import collections
 import itertools
 import logging
 import os
-import signal
-import socket
 import subprocess
 import threading
 import time
@@ -35,10 +33,12 @@ import shiboken6
 from PySide6.QtCore import QLocale, QObject, QTimer, Signal
 
 from mir_commander import __version__
+from mir_commander.extensions.process import system
 from mir_commander.extensions.process.channel import Channel, ChannelError, in_gui_thread, weak_method
 from mir_commander.extensions.process.locks import LOCKS
 from mir_commander.extensions.process.package import platform_key
-from mir_commander.node_data import ARENAS, Segment
+from mir_commander.node_data import ARENAS
+from mir_commander.shared_memory import Segment
 
 if TYPE_CHECKING:
     from mir_commander.item import Item
@@ -103,6 +103,7 @@ class ExtensionProcess(QObject):
         self._staging: dict[int, Segment] = {}
         self._stderr: collections.deque[str] = collections.deque(maxlen=STDERR_LINES)
         self._ended_by_host = False
+        self._killed = False  # by the host, not asked to end by the end of the channel
         self._done = False
         self._greeted = False
         self._failure = ""  # why the host ended the process, e.g. another protocol: the reason of its end
@@ -121,25 +122,10 @@ class ExtensionProcess(QObject):
     # --- lifecycle --------------------------------------------------------------------------------------
     def start(self):
         """Starts the process; raises OSError if it cannot be started."""
-        host_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            self._popen = subprocess.Popen(
-                [str(self._executable)],
-                cwd=self._package,
-                env=_environment(child_end.fileno()),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                pass_fds=(child_end.fileno(),),
-            )
-        except OSError:
-            host_end.close()
-            raise
-        finally:
-            child_end.close()
+        self._popen, end = system.start(self._executable, self._package, _environment())
         # The threads get no reference to this Qt object, only functions that reach it from the GUI thread.
         on_message, on_closed = weak_method(self, "_on_message"), weak_method(self, "_on_channel_closed")
-        self._channel = Channel(host_end, self.extension_id, on_message, on_closed)
+        self._channel = Channel(end, self.extension_id, on_message, on_closed)
         self._channel.start()
         name = self.extension_id
         for stream, level, kept in (
@@ -170,8 +156,16 @@ class ExtensionProcess(QObject):
     def kill(self):
         """Stops the process at once (the user pressed Stop or Cancel)."""
         self._ended_by_host = True
-        if self._popen is not None and self._popen.poll() is None:
+        self._kill()
+
+    def _kill(self):
+        if self._popen is None or self._popen.poll() is not None:
+            return
+        self._killed = True
+        try:
             self._popen.kill()
+        except PermissionError:  # Windows: the process is ending already
+            pass
 
     def terminate(self, deadline: float):
         """At the exit of the application, after stop(): the process may end by itself on the end of the channel
@@ -181,6 +175,7 @@ class ExtensionProcess(QObject):
         try:
             self._popen.wait(max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
+            self._killed = True
             self._popen.terminate()
 
     @property
@@ -190,9 +185,8 @@ class ExtensionProcess(QObject):
     def _on_channel_closed(self, reason: str):
         if reason:
             logger.error("[%s] channel error: %s", self.extension_id, reason)
-        if self._popen is not None and self._popen.poll() is None and not self._ended_by_host:
-            # the process closed its end or broke the protocol: it must not keep running unseen
-            self._popen.kill()
+        if not self._ended_by_host:
+            self._kill()  # the process closed its end or broke the protocol: it must not keep running unseen
 
     def _on_exit(self, code: int):
         self._done = True
@@ -206,30 +200,24 @@ class ExtensionProcess(QObject):
         reason = self._reason(code)
         if code != 0 and not self._ended_by_host:
             logger.error("[%s] %s", self.extension_id, reason)
-        self.finished.emit(reason, self._ended_by_host and code in (0, -signal.SIGKILL, -signal.SIGTERM))
+        self.finished.emit(reason, self._ended_by_host and (code == 0 or system.was_killed(code, self._killed)))
         for segment in self.take_staging():  # what the owner did not take (an importer's buffers it keeps)
             segment.close()
 
     def _reason(self, code: int) -> str:
         if self._failure:
             return self._failure
-        if code < 0:
-            try:
-                text = f"killed by signal {signal.Signals(-code).name}"
-            except ValueError:
-                text = f"killed by signal {-code}"
-        else:
-            text = f"exit code {code}"
+        text = system.exit_text(code, self._killed)
         tail = "\n".join(list(self._stderr)[-5:])
         return f"{text}\n{tail}" if tail and code != 0 else text
 
     # --- messages ---------------------------------------------------------------------------------------
-    def send(self, message: dict[str, Any], fd: int | None = None) -> bool:
+    def send(self, message: dict[str, Any]) -> bool:
         """False if the message cannot be encoded (e.g. a file name that is not UTF-8): it is logged, not sent."""
         if self._channel is None or self._done:
             return True  # nobody to send it to
         try:
-            self._channel.send(message, fd)
+            self._channel.send(message)
         except ChannelError as error:
             logger.error("[%s] cannot send %s: %s", self.extension_id, message.get("type"), error)
             return False
@@ -323,14 +311,11 @@ class ExtensionProcess(QObject):
 
     # --- segments ---------------------------------------------------------------------------------------
     def send_segment(self, segment: Segment, writable: bool):
-        """Gives the process a segment once; writable: the read-write descriptor, otherwise the read-only one."""
-        if segment.id in self._sent_segments:
+        """Gives the process a segment once: for reading and writing, or only for reading."""
+        if segment.id in self._sent_segments or self._channel is None or self._done:
             return
-        fd = segment.fd if writable else segment.ro_fd
-        if fd is None:
-            raise OSError("shared memory descriptors are not available on this platform")
+        self._channel.send_segment(segment, writable)
         self._sent_segments.add(segment.id)
-        self.send({"type": "segment", "seg": segment.id, "size": segment.size, "writable": writable}, fd)
 
     def drop_segment(self, segment_id: int):
         if segment_id in self._sent_segments:
@@ -384,14 +369,13 @@ def locale() -> str:
     return "en-US" if name == "C" else name.replace("_", "-")
 
 
-def _environment(ipc_fd: int) -> dict[str, str]:
-    """The environment of a process: the user's one without the host's packaging, plus the channel."""
-    env = {
+def _environment() -> dict[str, str]:
+    """The environment of a process: the user's one without the host's packaging."""
+    return {
         name: value
         for name, value in os.environ.items()
         if name not in _PACKAGING_VARIABLES and not name.startswith(_PACKAGING_PREFIXES)
     }
-    return {**env, "MIRCMD_IPC_FD": str(ipc_fd)}
 
 
 def _hello(process: ExtensionProcess, message: dict[str, Any]):
@@ -414,7 +398,7 @@ def _staging(process: ExtensionProcess, message: dict[str, Any]):
     size = message["size"]
     if not isinstance(size, int) or size <= 0:
         raise ValueError(f"invalid size {size}")
-    segment = Segment(size, readonly_fd=True)  # read-only too: an importer's buffer becomes an arena
+    segment = Segment(size, readonly=True)  # read-only too: an importer's buffer becomes an arena
     process._staging[segment.id] = segment
     process.send_segment(segment, writable=True)
     process.reply(message, seg=segment.id)

@@ -12,6 +12,7 @@ import bisect
 import logging
 import os
 import stat
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,7 +23,8 @@ from PySide6.QtCore import QObject, Signal
 from mir_commander.extensions.process import tree
 from mir_commander.extensions.process.process import ExtensionProcess
 from mir_commander.item import Item
-from mir_commander.node_data import ALIGNMENT, ARENAS, LARGE_NODE, Arena, NodeData, Segment, slice_size
+from mir_commander.node_data import ALIGNMENT, ARENAS, LARGE_NODE, Arena, NodeData, slice_size
+from mir_commander.shared_memory import Segment
 
 if TYPE_CHECKING:
     from mir_commander.extensions.extensions_manager import FileExporterExtension, FileImporterExtension
@@ -239,7 +241,8 @@ class ExportJob(QObject):
             fd, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.", suffix=".tmp")
             os.close(fd)
             self._temporary = Path(name)
-            os.chmod(name, _file_mode(self.path))  # mkstemp makes the file private (0600)
+            if sys.platform != "win32":  # mkstemp makes the file private (0600); there it has the usual access
+                os.chmod(name, _file_mode(self.path))
             extension, manifest = self._extension, self._extension.manifest
             process = ExtensionProcess(
                 manifest.metadata.id, extension.executable, "file_exporter", extension.path, manifest.protocol
@@ -292,13 +295,13 @@ class ExportJob(QObject):
 
     def _done(self, error: str):
         if self._temporary is not None:
-            try:
-                if error:
-                    self._temporary.unlink(missing_ok=True)
-                else:
+            if not error:
+                try:
                     os.replace(self._temporary, self.path)
-            except OSError as replace_error:
-                error = str(replace_error)
+                except OSError as replace_error:  # e.g. Windows: the target is open in another application
+                    error = str(replace_error)
+            if error:
+                _remove(self._temporary)
         self.finished.emit(error)
 
 
@@ -310,6 +313,13 @@ def _file_mode(path: Path) -> int:
         umask = os.umask(0)  # the only way to read it; set back at once (the GUI thread creates the files)
         os.umask(umask)
         return 0o666 & ~umask
+
+
+def _remove(path: Path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        logger.warning("The temporary file of an export stays: %s", error)
 
 
 def _close(segments: list[Segment]):

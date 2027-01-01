@@ -24,7 +24,7 @@ def check_package(root: Path) -> list[str]:
     root = root.resolve()
     errors = []
     for path in root.rglob("*"):
-        if path.is_symlink() and not path.resolve().is_relative_to(root):
+        if (path.is_symlink() or path.is_junction()) and not path.resolve().is_relative_to(root):
             errors.append(f"{path.relative_to(root)} links outside the package")
     return errors
 
@@ -42,14 +42,16 @@ def resolve_file(root: Path, path: str, what: str) -> Path:
 
 def resolve_executable(root: Path, executables: dict[str, str]) -> Path:
     """The executable for this platform; ValueError says why there is none or why it cannot run."""
-    if sys.platform == "win32":
-        raise ValueError("extension processes are not supported on Windows yet")
     key = platform_key()
     if key not in executables:
         available = ", ".join(sorted(executables)) or "none"
         raise ValueError(f"no executable for {key} (the package has: {available})")
     path = resolve_file(root, executables[key], "executable")
-    if not os.access(path, os.X_OK):
+    if sys.platform == "win32":
+        # A script would run in the process of its interpreter, which is not the one that gets the segments.
+        if path.suffix.lower() != ".exe":
+            raise ValueError(f"the executable {executables[key]} is not executable: it must be an .exe file")
+    elif not os.access(path, os.X_OK):
         raise ValueError(f"the executable {executables[key]} is not executable (chmod +x)")
     if _quarantined(path):
         raise ValueError(

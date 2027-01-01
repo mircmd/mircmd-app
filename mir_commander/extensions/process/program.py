@@ -34,9 +34,10 @@ from mir_commander.extensions.process.locks import LOCKS
 from mir_commander.extensions.process.process import EXIT_GRACE_S, ExtensionProcess
 from mir_commander.extensions.process.program_ui import ProgramUi
 from mir_commander.item import Item
-from mir_commander.node_data import NodeData, Segment
+from mir_commander.node_data import NodeData
 from mir_commander.sdk import keys
 from mir_commander.sdk.base_program import BaseProgram, MessageChannel
+from mir_commander.shared_memory import Segment
 
 logger = logging.getLogger(__name__)
 

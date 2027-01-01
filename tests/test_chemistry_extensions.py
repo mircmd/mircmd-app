@@ -7,7 +7,6 @@ import); by default the layout repos/<repository> with files/ in the parent of r
 import os
 import shutil
 import struct
-import sys
 from pathlib import Path
 from typing import cast
 
@@ -32,7 +31,6 @@ PROGRAMS = {name: REPOSITORY / name / "target" / "package" for name in ("cartesi
 COORDINATES = "mircmd:chemistry:atomic_coordinates"
 
 pytestmark = [
-    pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows"),
     pytest.mark.skipif(
         not all(p.is_dir() for p in PACKAGES.values()) or not FILES.is_dir(),
         reason="build the packages: make package in files-importer and files-exporter; files/ is needed",

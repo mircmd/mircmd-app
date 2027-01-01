@@ -19,8 +19,9 @@ with `manifest.yaml` and an executable for each platform in
 again without a restart.
 
 The chemistry extensions are built and installed with `make install` in each extension's directory of
-the chemistry repository. See the [protocol documentation](docs/extensions/README.md) for the processes,
-the messages, the manifest and signing on macOS.
+the chemistry repository, or all at once with `python package.py install` in its root (this also works
+without make, as on Windows). See the [protocol documentation](docs/extensions/README.md) for the
+processes, the messages, the manifest and signing on macOS.
 
 ### Linux/Mac
 

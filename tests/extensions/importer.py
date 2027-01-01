@@ -30,7 +30,8 @@ elif command[0] == "BADNODE":
     )
     ext.reply_error(request, "failed", f"{reply['error']}: {reply['text']}")
 elif command[0] == "ENV":
-    names = ["MIRCMD_IPC_FD", "MIRCMD_TEST_KEPT", "LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "PYTHONPATH"]
+    names = ["MIRCMD_IPC_FD", "MIRCMD_IPC_IN", "MIRCMD_IPC_OUT", "MIRCMD_TEST_KEPT"]
+    names += ["LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "PYTHONPATH"]
     ext.send({"type": "notify", "channel": "console", "text": " ".join(n for n in names if n in os.environ)})
     ext.reply(request, result="not_mine")
 elif command[0] == "UNKNOWN":

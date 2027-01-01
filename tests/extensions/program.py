@@ -5,7 +5,6 @@ still (from then on frames are answered "unchanged" without drawing).
 "save" writes the image to MIRCMD_TEST_IMAGE."""
 
 import json
-import mmap
 import os
 import struct
 import sys
@@ -142,14 +141,7 @@ def act(window: int, name: str):
         ext.send({"type": "show_node", "window": window, "node": child})
     elif name == "readonly":
         reply = ext.request({"type": "node_data", "node": root})
-        fd = ext.segments[reply["seg"]]["fd"]
-        try:
-            mmap.mmap(
-                fd, ext.segments[reply["seg"]]["size"], flags=mmap.MAP_SHARED, prot=mmap.PROT_READ | mmap.PROT_WRITE
-            )
-            notify(window, "readonly broken")
-        except PermissionError:
-            notify(window, "readonly ok")
+        notify(window, "readonly broken" if ext.can_write(reply["seg"]) else "readonly ok")
     elif name == "patch":
         ext.send(
             {

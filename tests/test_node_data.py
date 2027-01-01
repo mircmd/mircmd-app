@@ -1,24 +1,14 @@
-"""Node data in shared memory: arenas, segments with read-only descriptors, arenas adopted from importers."""
+"""Node data in shared memory: arenas, segments given to processes read-only, arenas adopted from importers."""
 
 import gc
 import mmap
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any
 
-import pytest
-
-from mir_commander.node_data import (
-    ARENAS,
-    DESCRIPTORS,
-    LARGE_NODE,
-    Arena,
-    NodeData,
-    Segment,
-    raise_descriptor_limit,
-    slice_size,
-)
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no descriptors of shared memory on Windows")
+from mir_commander.node_data import ARENAS, LARGE_NODE, Arena, NodeData, slice_size
+from mir_commander.shared_memory import Segment, raise_descriptor_limit
 
 
 def free_bytes() -> int:
@@ -66,47 +56,61 @@ def test_a_buffer_of_any_size_is_returned_when_its_nodes_are_freed():
     """An importer's buffer may be as large as its node, which need not be a multiple of the alignment."""
     before = len(ARENAS.stats())
     size = LARGE_NODE + 8
-    segment = Segment(size, readonly_fd=True)
+    segment = Segment(size, readonly=True)
     arena = Arena(segment, dedicated=True, used=[(0, size)])
     ARENAS.adopt(arena)
     node = NodeData.in_arena(arena, 0, size)
     del node
     gc.collect()
-    assert len(ARENAS.stats()) == before and segment.fd is None  # returned to the system
+    assert len(ARENAS.stats()) == before and segment.closed  # returned to the system
     shared = Arena(Segment(100), dedicated=False, used=[(80, 20)])  # the last node ends inside its slice
     shared.release(80, 20)
     assert shared.empty
     shared.close()
 
 
+# Maps the memory it is told about: "<descriptor or handle> <size> <offset> <length>" in a line.
+READER = f"""
+import sys
+sys.path.insert(0, {str(Path(__file__).parent / "extensions")!r})
+from {"windows" if sys.platform == "win32" else "unix"} import Memory
+for line in sys.stdin:
+    source, size, offset, length = map(int, line.split())
+    memory = Memory(source, size)
+    print(bytes(memory.map(False)[offset : offset + length]).decode(), memory.can_write(), flush=True)
+"""
+
+
 def test_another_process_maps_an_arena_read_only():
     node = NodeData.from_bytes(b"shared bytes")
     segment = node.segment
-    assert segment is not None and segment.ro_fd is not None
-    script = f"""
-import mmap, os
-fd = {segment.ro_fd}
-view = mmap.mmap(fd, {segment.size}, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)
-print(view[{node.offset}:{node.offset + node.size}].decode())
-try:
-    mmap.mmap(fd, {segment.size}, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ | mmap.PROT_WRITE)
-    print("writable")
-except PermissionError:
-    print("read-only")
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script], pass_fds=(segment.ro_fd,), capture_output=True, text=True, check=True
-    )
-    assert result.stdout.split("\n")[:2] == ["shared bytes", "read-only"]
-    node.write(0, b"SHARED")  # a change of the host is seen through the same pages
-    result = subprocess.run(
-        [sys.executable, "-c", script], pass_fds=(segment.ro_fd,), capture_output=True, text=True, check=True
-    )
-    assert result.stdout.startswith("SHARED bytes")
+    assert segment is not None
+    options: dict[str, Any] = {}
+    if sys.platform == "win32":  # the python.exe of a virtual environment would run another process
+        python = sys._base_executable  # type: ignore[attr-defined]
+    else:
+        python, options = sys.executable, {"pass_fds": (segment.ro_fd,)}
+    with subprocess.Popen(
+        [python, "-c", READER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, **options
+    ) as reader:
+        questions, answers = reader.stdin, reader.stdout
+        assert questions is not None and answers is not None
+
+        def read() -> str:
+            if sys.platform == "win32":
+                source = segment.duplicate(int(reader._handle), writable=False)  # type: ignore[attr-defined]
+            else:
+                source = segment.ro_fd
+            print(source, segment.size, node.offset, node.size, file=questions, flush=True)
+            return answers.readline()
+
+        assert read() == "shared bytes False\n"
+        node.write(0, b"SHARED")  # a change of the host is seen through the same pages
+        assert read() == "SHARED bytes False\n"
 
 
 def test_an_arena_from_a_buffer_that_holds_nodes():
-    segment = Segment(1 << 20, readonly_fd=True)
+    segment = Segment(1 << 20, readonly=True)
     segment.view(0, 5)[:] = b"first"
     segment.view(32, 6)[:] = b"second"
     arena = Arena(segment, dedicated=False, used=[(0, 5), (32, 6)])
@@ -118,7 +122,7 @@ def test_an_arena_from_a_buffer_that_holds_nodes():
     arena.release(16, 16)
     del first, second
     gc.collect()
-    assert arena.empty or arena.segment.fd is None  # empty, or closed as a second empty arena
+    assert arena.empty or arena.segment.closed  # empty, or closed as a second empty arena
 
 
 def test_segments_are_sparse():
@@ -128,14 +132,18 @@ def test_segments_are_sparse():
     segment.close()
 
 
-def test_the_limit_of_descriptors_is_raised():
-    """256 descriptors (an application started from the Finder) are not enough for a thousand large nodes."""
-    import resource  # Unix only
+if sys.platform != "win32":  # where there is no such limit
 
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (256, hard))
-    try:
-        wanted = DESCRIPTORS if hard == resource.RLIM_INFINITY else min(DESCRIPTORS, hard)
-        assert raise_descriptor_limit() == wanted == resource.getrlimit(resource.RLIMIT_NOFILE)[0]
-    finally:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    def test_the_limit_of_descriptors_is_raised():
+        """256 descriptors (an application started from the Finder) are not enough for a thousand large nodes."""
+        import resource
+
+        from mir_commander.shared_memory.unix import DESCRIPTORS
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (256, hard))
+        try:
+            wanted = DESCRIPTORS if hard == resource.RLIM_INFINITY else min(DESCRIPTORS, hard)
+            assert raise_descriptor_limit() == wanted == resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))

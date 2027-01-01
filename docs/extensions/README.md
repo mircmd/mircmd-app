@@ -15,8 +15,8 @@ interface with a JSON config (UI DSL), and the host builds it.
 The host's code is in `mir_commander/extensions/process/`, the node data in `mir_commander/node_data.py`.
 The Rust SDK for extension authors is the crate `sdk` of the `mircmd-api-extensions` repository.
 
-macOS and Linux are supported. Windows is not supported yet: the host says so when it loads an extension
-(the protocol provides for pipes and `DuplicateHandle` on Windows, see "Support for Windows").
+macOS, Linux and Windows are supported. The messages are the same everywhere; what carries them and the shared memory
+depends on the system (sections "Channel" and "Shared memory segments"), and the SDK hides the difference.
 
 ## Package and manifest
 
@@ -25,6 +25,7 @@ macOS and Linux are supported. Windows is not supported yet: the host says so wh
   manifest.yaml
   bin/macos-arm64/<file>           executables, one per platform
   bin/linux-x86_64/<file>
+  bin/windows-x86_64/<file>.exe
   ...                              any files of the extension: icons, schemas, resources
 ```
 
@@ -40,6 +41,7 @@ metadata:
 executable:                   # the key is the platform; icons have none
   macos-arm64: bin/macos-arm64/molecular-visualizer
   linux-x86_64: bin/linux-x86_64/molecular-visualizer
+  windows-x86_64: bin/windows-x86_64/molecular-visualizer.exe
 node_types:                   # optional, for any type of package: the node types the package brings in
   - id: mircmd:chemistry:molecule
     name: Molecule            # the name the user sees
@@ -79,7 +81,7 @@ icons:                        # only for icons; every section is optional: the i
 - What is checked when a package is loaded: the manifest matches the schema (extra fields are an error, also in
   `metadata`, and so are `metadata.id` and a key written twice; there is exactly the section of the package's own
   kind); the executable for the current platform exists, is inside the package after links are resolved, and has the
-  execute bit; on macOS it has no quarantine attribute `com.apple.quarantine` (otherwise Gatekeeper would not let it
+  execute bit, or the extension `.exe` on Windows; on macOS it has no quarantine attribute `com.apple.quarantine` (otherwise Gatekeeper would not let it
   run); the icons and the settings schemas exist and are inside the package; no link leads outside the package. A
   broken package is an error of that package only.
 - **Icons** of node types, programs and export formats come only from packages of the kind `icons`. An icon is an SVG
@@ -93,7 +95,10 @@ icons:                        # only for icons; every section is optional: the i
 - If several packages declare the same node type or have an icon for the same object, the first one loaded wins
   (publishers, then packages, in the order of the names of their directories), and the host logs a warning about the
   others.
-- The working directory of the process is the package directory.
+- The working directory of the process is the package directory. Windows does not let anyone delete or replace the files
+  of a running process or its working directory: close the windows of the extension before you install its new version.
+- The process the host starts serves the channel itself. On Windows a launcher that starts another program does not work:
+  the host gives the memory to the process it has started.
 
 ### macOS: signing
 
@@ -103,13 +108,21 @@ file only if it is signed with a Developer ID and notarized.
 
 ## Channel
 
-The host creates a pair of Unix sockets (`SOCK_STREAM`) and passes one end to the process. The number of the
-descriptor is in the environment variable `MIRCMD_IPC_FD`. The `stdin` of the process is closed; the host writes
-its `stdout` and `stderr` to the log.
+The channel is two streams of bytes, one in each direction. The process finds its ends in environment variables:
+
+| system       | the channel                                             | variables                                         |
+|--------------|---------------------------------------------------------|---------------------------------------------------|
+| macOS, Linux | one end of a pair of Unix sockets (`SOCK_STREAM`)       | `MIRCMD_IPC_FD`: the number of the descriptor     |
+| Windows      | two anonymous pipes                                     | `MIRCMD_IPC_IN`: the handle the process reads from, `MIRCMD_IPC_OUT`: the handle it writes to, decimal numbers |
+
+The `stdin` of the process is empty; the host writes its `stdout` and `stderr` to the log. On Windows the process
+inherits only its two pipes and the standard streams, and a console program gets no console window. A process that starts
+other processes first makes the ends of the channel not inheritable (`FD_CLOEXEC`, `HANDLE_FLAG_INHERIT`): otherwise the
+channel stays open in them.
 
 The environment of the process is the user's environment without the variables of the host's packaging
 (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, all `QT_*` and `PYTHON*`: with them the extension
-would load the libraries of the bundled application instead of the system ones) plus `MIRCMD_IPC_FD`.
+would load the libraries of the bundled application instead of the system ones) plus the variables of the channel.
 
 - **Message frame:** the length as a little-endian `u32`, then that many bytes of a JSON object in UTF-8. The JSON
   is strict (RFC 8259): `NaN` and `Infinity` are a channel error. A message larger than 64 MiB is a channel error.
@@ -119,9 +132,11 @@ would load the libraries of the bundled application instead of the system ones) 
 - **Paths** (`path` of an import, `output` of an export, `path` of `save_image`) are JSON strings, that is, UTF-8.
   The host does not pass a file whose path is not UTF-8 (this happens on Linux) to an extension: such an import or
   export ends with an error.
-- **Descriptors** come with the `segment` message through `SCM_RIGHTS`: the host sends the frame of such a message
-  with a single `sendmsg` that carries one descriptor. The receiver puts the descriptors from `recvmsg` into a
+- **Descriptors** (macOS, Linux) come with the `segment` message through `SCM_RIGHTS`: the host sends the frame of such
+  a message with a single `sendmsg` that carries one descriptor. The receiver puts the descriptors from `recvmsg` into a
   queue and takes one for every `segment` message it parses, in order.
+- **Handles** (Windows) are in the `segment` message itself, in the field `handle`: an integer, the value of a handle that
+  the host has already duplicated into the process.
 - **End of the channel.** The process ends by itself when the channel is closed (EOF). The host closes the channel
   when the extension is no longer needed: the import or the export is finished, the program window is closed, the
   application exits. So the processes do not outlive the host even if it has crashed.
@@ -163,7 +178,7 @@ host, both sides follow these rules:
 
 ## Shared memory segments
 
-A segment is a shared memory object with a descriptor. All segments are created by the host.
+A segment is a shared memory object. All segments are created by the host.
 
 | segment              | access of the process | what is in it                                                     |
 |----------------------|-----------------------|-------------------------------------------------------------------|
@@ -171,17 +186,29 @@ A segment is a shared memory object with a descriptor. All segments are created 
 | window frame         | write                 | two frames of the program                                         |
 | staging buffer       | write                 | the data of an importer's new nodes, bytes to write to a node, an image |
 
-Host → process: `{"type": "segment", "seg": <integer>, "size": <bytes>, "writable": <bool>}` plus a descriptor. The
-process maps the whole segment (`mmap(NULL, size, PROT_READ[|PROT_WRITE], MAP_SHARED, fd, 0)`) and may close the
-descriptor at once: the mapping does not need it, and a process that reads thousands of large nodes would otherwise
-hit the limit of descriptors. The process gets an arena read-only: on macOS it is a separate `O_RDONLY` descriptor,
-on Linux a `memfd` reopened through `/proc/self/fd` with `O_RDONLY`; a write to it is a SIGSEGV in the process of
-the extension. The descriptor of a `memfd` can be opened again for writing, so on Linux the host also seals an arena
-(`F_SEAL_FUTURE_WRITE`, Linux 5.1 or newer): a new writable mapping and `write` fail with `EPERM`. The size of a segment
-of any kind is fixed (`F_SEAL_SHRINK`, `F_SEAL_GROW` on Linux).
+Host → process: `{"type": "segment", "seg": <integer>, "size": <bytes>, "writable": <bool>}` plus a descriptor, on
+Windows the field `handle`. The process maps the whole segment:
+
+- macOS, Linux: `mmap(NULL, size, PROT_READ[|PROT_WRITE], MAP_SHARED, fd, 0)`;
+- Windows: `MapViewOfFile(handle, FILE_MAP_READ[|FILE_MAP_WRITE], 0, 0, size)`.
+
+The process owns the descriptor or the handle and may close it at once: the mapping does not need it, and a process that
+reads thousands of large nodes would otherwise hit the limit of descriptors.
+
+The process gets an arena read-only, and a write to it crashes the process of the extension (SIGSEGV, an access
+violation):
+
+- macOS: a separate `O_RDONLY` descriptor.
+- Linux: a `memfd` reopened through `/proc/self/fd` with `O_RDONLY`. The descriptor of a `memfd` can be opened again for
+  writing, so the host also seals an arena (`F_SEAL_FUTURE_WRITE`, Linux 5.1 or newer): a new writable mapping and
+  `write` fail with `EPERM`.
+- Windows: a handle with the right `FILE_MAP_READ` only. The access list of the object allows nobody to get more: a
+  `DuplicateHandle` that asks for the right to write fails with "access denied".
+
+The size of a segment of any kind is fixed (`F_SEAL_SHRINK`, `F_SEAL_GROW` on Linux).
 
 Host → process: `{"type": "drop_segment", "seg": <integer>}`: the segment is no longer needed, the process unmaps it
-and closes the descriptor. The host sends it only when the process does not read the segment: the process has no
+and closes the descriptor or the handle. The host sends it only when the process does not read the segment: the process has no
 leases in the arena, or the buffer is no longer in use.
 
 The bytes of an arena that a process leases do not change while it holds the lease: a write of another process waits
@@ -246,7 +273,8 @@ The window that changed the node itself does not get this notification.
 
    Pack the nodes into the buffers tightly, not one buffer per node: a trajectory has thousands of nodes, and the
    limit of descriptors of a process on macOS may be 256. A buffer is `max(64 MiB, the size of the node)`: pages that
-   nobody has touched take no RAM. A node over 16 MiB may get a buffer of its own, of exactly its size.
+   nobody has touched take no RAM (on Windows the whole buffer counts against the memory limit of the system, RAM and
+   the page files). A node over 16 MiB may get a buffer of its own, of exactly its size.
 5. Messages to the user: `{"type": "notify", "channel": "console", "text": "Format: XYZ"}`.
    Progress: `{"type": "progress", "fraction": 0.5, "text": "…"}` (`fraction` is from 0 to 1 or `null`).
 6. The answer to `import`: `{"result": "done", "main": [2]}`, `{"result": "not_mine"}` or an error with `text`.
@@ -440,7 +468,7 @@ exits.
 
 ### Crash, stop, restart
 
-- The process has ended (an exit code, a signal, EOF) or the user has pressed "Stop": its window shows the last frame,
+- The process has ended (an exit code, a signal, an error code of Windows, EOF) or the user has pressed "Stop": its window shows the last frame,
   "<program> crashed: <reason>" and the buttons "Restart" and "Close". The other windows of the program go on.
 - "Restart" starts a new process and opens the window in it again on the same node.
 - "Reload Extensions" in the File menu reads the extensions directory again; the processes of changed packages are
@@ -453,7 +481,7 @@ Host → process:
 | `type` | to whom | request | fields |
 |--------|---------|---------|--------|
 | `hello` | all | no | `protocol`, `host`, `kind`, `platform`, `locale`, `features` |
-| `segment` | all | no | `seg`, `size`, `writable` + a descriptor |
+| `segment` | all | no | `seg`, `size`, `writable` + a descriptor; on Windows `handle` |
 | `drop_segment` | all | no | `seg` |
 | `import` | importer | yes | `path` |
 | `export` | exporter | yes | `format`, `settings`, `tree`, `output` |
@@ -527,10 +555,3 @@ A click on the checkbox sends the action `perspective:set` with the payload `{"p
   events of the widgets come, `dialog_patch` changes the widgets. A button closes the dialog and sends
   `"<dialog id>:<button>"` with the values of `collect`. Closing the window is `cancel`. A program has one dialog open at
   a time.
-
-## Support for Windows
-
-Not implemented. What is provided for: the channel is a pair of anonymous pipes with inheritable handles (their values are
-in `MIRCMD_IPC_IN`, `MIRCMD_IPC_OUT`); the arenas are `CreateFileMapping`; the host duplicates the segments into the
-process with `DuplicateHandle` (the arenas with the access `FILE_MAP_READ`) and sends the value of the handle in the field
-`handle` of the `segment` message.

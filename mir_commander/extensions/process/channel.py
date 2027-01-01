@@ -1,23 +1,21 @@
 """The channel between the host and an extension process (docs/extensions/README.md, "Channel").
 
-A message is a JSON object framed by its length, u32 little-endian. File descriptors of segments go with
-their `segment` message through SCM_RIGHTS, one sendmsg per such frame. A reader and a writer thread keep
-the GUI thread from ever blocking on the socket: a busy process that does not read cannot stall it.
+A message is a JSON object framed by its length, u32 little-endian. What carries the bytes, and how a segment
+goes with its `segment` message, depends on the operating system: that is the ChannelEnd of system. A reader
+and a writer thread keep the GUI thread from ever blocking on it: a busy process that does not read cannot
+stall it.
 
-A descriptor given to send() is duplicated at once and the copy is closed once it is sent: the caller may close
-its own descriptor (e.g. the segment of a window that was closed) while the message still waits in the queue.
+A segment given to send_segment() may be closed (e.g. with its window) while the message still waits in the queue.
 
 The threads hold no Qt objects: what they report goes to the GUI thread through one dispatcher that lives as
 long as the application (in_gui_thread). A Qt object whose last reference went away in a worker thread would
 be destroyed there, while its timers and posted events belong to the GUI thread.
 """
 
-import array
 import json
 import logging
 import os
 import queue
-import socket
 import struct
 import threading
 import weakref
@@ -27,11 +25,13 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
+from mir_commander.extensions.process.system import ChannelEnd
+from mir_commander.shared_memory import Segment
+
 logger = logging.getLogger(__name__)
 
 MAX_MESSAGE = 64 << 20
 _HEADER = struct.Struct("<I")
-_MAX_FDS = 16  # ancillary space of one recvmsg
 
 
 class ChannelError(Exception):
@@ -113,13 +113,13 @@ def weak_method(obj: object, name: str) -> Callable[..., None]:
 
 
 class Channel:
-    """The host's end of the socket. Create it on the GUI thread; send() may be called from any thread.
+    """The messages over the host's end of the channel. Create it on the GUI thread; messages may be sent from any thread.
 
     on_message(message) and on_closed(reason) run on the GUI thread; reason is "" at the end of the stream."""
 
     def __init__(
         self,
-        sock: socket.socket,
+        end: ChannelEnd,
         name: str,
         on_message: Callable[[dict[str, Any]], None],
         on_closed: Callable[[str], None],
@@ -127,7 +127,7 @@ class Channel:
         global _dispatcher
         if _dispatcher is None:
             _dispatcher = _Dispatcher()
-        self._sock = sock
+        self._end = end
         self._name = name
         self._outgoing: queue.Queue[tuple[bytes, int | None] | None] = queue.Queue()
         self._on_message, self._on_closed = on_message, on_closed
@@ -141,12 +141,24 @@ class Channel:
         self._reader.start()
         self._writer.start()
 
-    def send(self, message: dict[str, Any], fd: int | None = None):
-        """Queues a message; a copy of `fd` goes with it (a segment). ChannelError: it cannot be encoded."""
-        data = encode(message)
+    def send(self, message: dict[str, Any]):
+        """Queues a message. ChannelError: it cannot be encoded."""
+        self._put(encode(message), None)
+
+    def send_segment(self, segment: Segment, writable: bool):
+        """Queues the message that gives the process a segment. OSError: the system refuses."""
+        fields, fd = self._end.share(segment, writable)
+        message = {"type": "segment", "seg": segment.id, "size": segment.size, "writable": writable}
+        self._put(encode({**message, **fields}), fd)
+
+    def _put(self, data: bytes, fd: int | None):
+        """Queues a frame and the descriptor that goes with it, which belongs to the channel from now on."""
         with self._lock:
             if not self._closing:
-                self._outgoing.put((data, None if fd is None else os.dup(fd)))
+                self._outgoing.put((data, fd))
+                return
+        if fd is not None:
+            os.close(fd)
 
     def close(self):
         """Ends the channel: the process sees the end of the stream and exits."""
@@ -160,27 +172,17 @@ class Channel:
     def _write(self):
         try:
             while (item := self._outgoing.get()) is not None:
-                self._send_item(*item)
+                data, fd = item
+                try:
+                    self._end.write(data, fd)
+                finally:
+                    if fd is not None:
+                        os.close(fd)
         except OSError as error:
             logger.debug("[%s] channel write ended: %s", self._name, error)
         finally:
             self._drain()
-            try:
-                self._sock.shutdown(socket.SHUT_WR)
-            except OSError:
-                pass
-
-    def _send_item(self, data: bytes, fd: int | None):
-        if fd is None:
-            self._sock.sendall(data)
-            return
-        try:
-            fds = array.array("i", [fd])
-            sent = self._sock.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
-            if sent < len(data):
-                self._sock.sendall(data[sent:])
-        finally:
-            os.close(fd)
+            self._end.finish()
 
     def _drain(self):
         """Closes the copies of descriptors that will not be sent: the channel ended."""
@@ -198,23 +200,10 @@ class Channel:
         decoder = Decoder()
         reason = ""
         try:
-            while True:
-                data, ancillary, _, _ = self._sock.recvmsg(1 << 16, socket.CMSG_SPACE(_MAX_FDS * 4))
-                _close_received_fds(ancillary)  # processes have no descriptors to give the host
-                if not data:
-                    break
+            while data := self._end.read():
                 for message in decoder.feed(data):
                     in_gui_thread(self._on_message, message)
         except (OSError, ChannelError, ValueError) as error:
             reason = str(error)
         in_gui_thread(self._on_closed, reason)
-        self._sock.close()
-
-
-def _close_received_fds(ancillary: list[tuple[int, int, bytes]]):
-    for level, kind, data in ancillary:
-        if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
-            fds = array.array("i")
-            fds.frombytes(data[: len(data) - len(data) % fds.itemsize])
-            for fd in fds:
-                os.close(fd)
+        self._end.close()

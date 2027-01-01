@@ -2,7 +2,6 @@
 
 import struct
 import subprocess
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -22,10 +21,8 @@ from mir_commander.extensions.process.program import (
     extensions_reloaded,
 )
 from mir_commander.item import Item
-from tests.helpers import make_package, pump
+from tests.helpers import ABORTED, make_package, pump
 from tests.test_keys import key_event
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
 
 SECTION = {"program": {"supported_node_types": ["test:root"], "capabilities": ["project.write"], "control_panel": {}}}
 
@@ -99,7 +96,7 @@ def test_a_closed_window_frees_its_frame_and_ends_its_process(package):
     assert pump(lambda: second.view.hasFocus() and second.view.inflight is None)
     frame, popen = second.program.frame, second.popen()
     second.close()  # the window loses the focus after close_window, and is hidden
-    assert frame.fd is None and frame.map.closed
+    assert frame.closed
     assert pump(lambda: list(ProgramProcess.running) == [first.program.window_id])
     assert popen.returncode == 0  # the test program dies on a message about a window that it has closed
     assert first.view.state == "running"
@@ -236,7 +233,7 @@ def test_what_a_program_may_not_do(package, tmp_path):
     window.act("outside")
     assert window.wait_message("outside denied")
     window.act("readonly")
-    assert window.wait_message("readonly ok")  # the arena came with a read-only descriptor
+    assert window.wait_message("readonly ok")  # the arena came read-only
 
 
 def test_without_the_capability_nothing_is_written(qapp, tmp_path):
@@ -361,7 +358,7 @@ def test_a_crash_leaves_the_last_frame_and_a_restart(package):
     window, other = Window(node(), package), Window(node(), package)
     window.act("crash")
     assert pump(lambda: window.view.state == "stopped")
-    assert "Program crashed: killed by signal SIGABRT" in window.overlay_text()
+    assert f"Program crashed: {ABORTED}" in window.overlay_text()
     assert window.view.frame is not None  # the last frame stays
     other.act("read")
     assert other.wait_message("read 128") and other.view.state == "running"  # the crash concerns one window only

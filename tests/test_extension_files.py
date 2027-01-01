@@ -19,9 +19,7 @@ from mir_commander.extensions.process.package import platform_key
 from mir_commander.extensions.process.process import ExtensionProcess, locale
 from mir_commander.item import Item
 from mir_commander.node_data import ARENAS, NodeData
-from tests.helpers import make_package, pump
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="extension processes are not supported on Windows")
+from tests.helpers import ABORTED, make_package, pump
 
 IMPORTER = {"file_importer": {"extensions": [".test"]}}
 FORMATS = {
@@ -60,15 +58,38 @@ def test_a_package_is_loaded_with_its_executable(tmp_path):
     make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
     importers = list(manager(tmp_path).get_file_importers())
     assert [e.manifest.metadata.id for e in importers] == ["test:importer"]
-    assert importers[0].executable.name == "importer" and importers[0].extensions == [".test"]
+    assert importers[0].executable.stem == "importer" and importers[0].extensions == [".test"]
+
+
+def spoil_executable(package: Path):
+    """What makes a file not executable: its permissions, on Windows its name."""
+    if sys.platform == "win32":
+        manifest = package / "manifest.yaml"
+        manifest.write_text(manifest.read_text().replace("importer.exe", "importer.cmd"))
+        executable(package).rename(executable(package).with_suffix(".cmd"))
+    else:
+        executable(package).chmod(0o644)
+
+
+def link_outside(package: Path):
+    if sys.platform == "win32":  # a symbolic link needs a right which users do not have
+        import _winapi
+
+        _winapi.CreateJunction(str(package.parents[1]), str(package / "outside"))
+    else:
+        (package / "outside").symlink_to("/tmp")
+
+
+def executable(package: Path) -> Path:
+    return next((package / "bin" / platform_key()).glob("importer*"))
 
 
 @pytest.mark.parametrize(
     "spoil, error",
     [
-        (lambda p: (p / "bin" / platform_key() / "importer").chmod(0o644), "not executable"),
-        (lambda p: (p / "bin" / platform_key() / "importer").unlink(), "is missing"),
-        (lambda p: (p / "outside").symlink_to("/tmp"), "links outside the package"),
+        (spoil_executable, "not executable"),
+        (lambda package: executable(package).unlink(), "is missing"),
+        (link_outside, "links outside the package"),
     ],
 )
 def test_broken_packages_are_not_loaded(tmp_path, caplog, spoil, error):
@@ -88,7 +109,7 @@ def test_a_broken_package_does_not_stop_the_others(tmp_path, caplog):
     with caplog.at_level(logging.ERROR):
         extensions = manager(tmp_path)
     assert [e.manifest.metadata.id for e in extensions.get_file_importers()] == ["test:importer"]
-    assert "the icon root.svg is missing" in caplog.text and "b_not_utf8/manifest.yaml" in caplog.text
+    assert "the icon root.svg is missing" in caplog.text and str(not_utf8 / "manifest.yaml") in caplog.text
 
 
 def test_an_executable_for_another_platform_only(tmp_path, caplog):
@@ -106,12 +127,14 @@ def test_the_id_comes_from_the_directories(tmp_path, caplog):
     with_id = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="with_id")
     manifest = with_id / "manifest.yaml"
     manifest.write_text(manifest.read_text().replace("metadata:\n", "metadata:\n  id: test:other\n"))
-    colon = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="col")
-    colon.rename(colon.parent / "a:b")
+    if sys.platform != "win32":  # where a name cannot have a colon
+        colon = make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="col")
+        colon.rename(colon.parent / "a:b")
     with caplog.at_level(logging.ERROR):
         importers = list(manager(tmp_path).get_file_importers())
     assert [e.manifest.metadata.id for e in importers] == ["test:good"]
-    assert "metadata.id is not written" in caplog.text and "':' separates the parts of the id" in caplog.text
+    assert "metadata.id is not written" in caplog.text
+    assert sys.platform == "win32" or "':' separates the parts of the id" in caplog.text
 
 
 def test_a_package_for_a_newer_host_is_not_loaded(tmp_path, caplog):
@@ -230,7 +253,7 @@ def test_failures_of_importers(qapp, tmp_path):
     _, error, _ = run_import(importer, write(tmp_path / "e.test", "ERROR\n"))
     assert error == "test:importer: broken file"
     _, error, _ = run_import(importer, write(tmp_path / "c.test", "CRASH\n"))
-    assert "test:importer: killed by signal SIGABRT" in error
+    assert f"test:importer: {ABORTED}" in error
     _, error, _ = run_import(importer, write(tmp_path / "b.test", "BADNODE\n"))
     assert "invalid" in error and "not aligned" in error
     _, error, _ = run_import(FileImporter(ExtensionsManager()), tmp_path / "b.test")
@@ -257,7 +280,8 @@ def test_the_process_gets_the_users_environment_without_the_hosts_packaging(qapp
         monkeypatch.setenv(name, "/somewhere")
     make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
     _, _, messages = run_import(FileImporter(manager(tmp_path)), write(tmp_path / "env.test", "ENV\n"))
-    assert messages == ["MIRCMD_IPC_FD MIRCMD_TEST_KEPT"]
+    channel = "MIRCMD_IPC_IN MIRCMD_IPC_OUT" if sys.platform == "win32" else "MIRCMD_IPC_FD"
+    assert messages == [f"{channel} MIRCMD_TEST_KEPT"]
 
 
 def test_unknown_and_denied_messages(qapp, tmp_path):
@@ -269,7 +293,7 @@ def test_unknown_and_denied_messages(qapp, tmp_path):
 
 def test_hello_names_the_host_and_takes_the_features_of_the_extension(qapp, monkeypatch):
     process = ExtensionProcess("test:x", Path("/bin/true"), "file_importer", Path("/"), 1)
-    monkeypatch.setattr(process, "send", lambda message, fd=None: True)  # no channel: nothing is started
+    monkeypatch.setattr(process, "send", lambda message: True)  # no channel: nothing is started
     QLocale.setDefault(QLocale("ru_RU"))
     try:
         assert locale() == "ru-RU"
@@ -317,6 +341,7 @@ def test_export_writes_the_subtree(qapp, tmp_path):
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []  # no temporary file is left
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no such permissions on Windows")
 def test_an_exported_file_gets_the_usual_permissions(qapp, tmp_path):
     umask = os.umask(0o022)
     try:
@@ -342,6 +367,10 @@ def test_an_export_is_cancelled(qapp, tmp_path):
 
 def test_the_process_does_not_outlive_the_channel(qapp, tmp_path):
     """An extension exits when the host closes its channel: nothing keeps running after an import."""
-    make_package(tmp_path, "file_importer", "importer.py", IMPORTER)
+    make_package(tmp_path, "file_importer", "importer.py", IMPORTER, name="outlive")
     run_import(FileImporter(manager(tmp_path)), write(tmp_path / "a.test", "NODES 1\n"))
-    assert not [line for line in os.popen("ps -axo command").read().splitlines() if "extensions/importer.py" in line]
+    if sys.platform == "win32":
+        command, trace = "tasklist /NH /FO CSV", "outlive.exe"
+    else:
+        command, trace = "ps -axo command", "extensions/importer.py"
+    assert not [line for line in os.popen(command).read().splitlines() if trace in line]

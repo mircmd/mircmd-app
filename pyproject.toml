@@ -100,8 +100,10 @@ custom_info_plist = "resources/building/macos/Info.plist"
 codesign_identity = "-"
 
 [tool.cxfreeze.bdist_msi]
+# Never change it: by this code an installer finds the previous version and replaces it
+upgrade_code = "{EADD2E96-85B7-4985-A04C-F6E34AEF9533}"
 all_users = true
 initial_target_dir = "[ProgramFiles64Folder]Mir Commander"
 install_icon = "resources/building/icon.ico"
-target_name = "MirCommander"
+product_name = "Mir Commander"
 launch_on_finish = true

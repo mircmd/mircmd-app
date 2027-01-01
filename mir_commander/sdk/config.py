@@ -26,7 +26,7 @@ class BaseConfig(BaseModel, abc.ABC):
         if path.is_dir():
             raise ConfigError(f"Trying to load directory: {path}")
 
-        with path.open("r") as f:
+        with path.open("r", encoding="utf-8") as f:
             data = f.read()
 
         if not data:
@@ -53,7 +53,7 @@ class BaseConfig(BaseModel, abc.ABC):
                 data = self.model_dump(mode="json", exclude_defaults=True)
                 raw_data = yaml.dump(data, Dumper=yaml.CDumper, allow_unicode=True)
 
-                with self.path.open("w") as f:
+                with self.path.open("w", encoding="utf-8") as f:
                     f.write(raw_data)
             except Exception:
                 logger.exception("Failed to dump config to %s", self.path)
